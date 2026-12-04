@@ -34,6 +34,74 @@ const formatDateTime = (dateStr) => {
   return `${day}/${month}/${year} ${hours}:${minutes} ${ampm}`;
 };
 
+const EMAIL_PROVIDER_PRESETS = {
+  gmail: {
+    label: 'Gmail',
+    shortLabel: 'Gmail',
+    smtp_host: 'smtp.gmail.com',
+    smtp_port: 465,
+    smtp_secure: true,
+    imap_host: 'imap.gmail.com',
+    imap_port: 993,
+    emailPlaceholder: 'you@gmail.com',
+    passLabel: '16-Digit App Password',
+    passPlaceholder: 'abcd efgh ijkl mnop'
+  },
+  zoho_in: {
+    label: 'Zoho Mail (India)',
+    shortLabel: 'Zoho IN',
+    smtp_host: 'smtp.zoho.in',
+    smtp_port: 465,
+    smtp_secure: true,
+    imap_host: 'imap.zoho.in',
+    imap_port: 993,
+    emailPlaceholder: 'you@yourdomain.com or you@zohomail.in',
+    passLabel: 'Zoho App Password',
+    passPlaceholder: 'Your Zoho App-Specific Password'
+  },
+  zoho_com: {
+    label: 'Zoho Mail (Global)',
+    shortLabel: 'Zoho Global',
+    smtp_host: 'smtp.zoho.com',
+    smtp_port: 465,
+    smtp_secure: true,
+    imap_host: 'imap.zoho.com',
+    imap_port: 993,
+    emailPlaceholder: 'you@yourdomain.com or you@zohomail.com',
+    passLabel: 'Zoho App Password',
+    passPlaceholder: 'Your Zoho App-Specific Password'
+  },
+  outlook: {
+    label: 'Outlook / 365',
+    shortLabel: 'Outlook',
+    smtp_host: 'smtp.office365.com',
+    smtp_port: 587,
+    smtp_secure: false,
+    imap_host: 'outlook.office365.com',
+    imap_port: 993,
+    emailPlaceholder: 'you@outlook.com or you@yourdomain.com',
+    passLabel: 'App Password / Password',
+    passPlaceholder: 'Your Outlook SMTP Password'
+  },
+  custom: {
+    label: 'Custom SMTP',
+    shortLabel: 'Custom SMTP',
+    smtp_host: '',
+    smtp_port: 465,
+    smtp_secure: true,
+    imap_host: '',
+    imap_port: 993,
+    emailPlaceholder: 'sales@yourdomain.com',
+    passLabel: 'SMTP Password / App Password',
+    passPlaceholder: 'Your mailbox SMTP password'
+  }
+};
+
+const getProviderBadgeLabel = (provider) => {
+  const key = (provider || 'gmail').toLowerCase();
+  return EMAIL_PROVIDER_PRESETS[key]?.shortLabel || 'Custom SMTP';
+};
+
 // Client-side image optimizer: dynamically shrinks high-res screenshots/photos
 // so they stay under 500KB, preventing HTTP 413 and speeding up delivery.
 async function compressImageIfNeeded(file) {
@@ -121,7 +189,20 @@ function Campaigns() {
   });
   
   // Form States
-  const [newAccount, setNewAccount] = useState({ email: '', app_password: '' });
+  const [newAccount, setNewAccount] = useState({
+    provider: 'gmail',
+    email: '',
+    app_password: '',
+    sender_name: '',
+    smtp_host: 'smtp.gmail.com',
+    smtp_port: 465,
+    smtp_secure: true,
+    imap_host: 'imap.gmail.com',
+    imap_port: 993
+  });
+  const [showAdvancedSmtp, setShowAdvancedSmtp] = useState(false);
+  const [testingConnection, setTestingConnection] = useState(false);
+  const [accountStatusMsg, setAccountStatusMsg] = useState(null);
   const [newCampaign, setNewCampaign] = useState({ 
     name: '', 
     subject: '', 
@@ -270,15 +351,64 @@ function Campaigns() {
     return String(str).trim();
   };
 
+  const handleProviderSelect = (providerKey) => {
+    const preset = EMAIL_PROVIDER_PRESETS[providerKey] || EMAIL_PROVIDER_PRESETS.gmail;
+    setAccountStatusMsg(null);
+    setNewAccount(prev => ({
+      ...prev,
+      provider: providerKey,
+      smtp_host: preset.smtp_host,
+      smtp_port: preset.smtp_port,
+      smtp_secure: preset.smtp_secure,
+      imap_host: preset.imap_host,
+      imap_port: preset.imap_port
+    }));
+    if (providerKey === 'custom') {
+      setShowAdvancedSmtp(true);
+    } else {
+      setShowAdvancedSmtp(false);
+    }
+  };
+
+  const handleTestAccountConnection = async () => {
+    if (!newAccount.email.trim() || !newAccount.app_password.trim()) {
+      setAccountStatusMsg({ type: 'error', text: 'Please enter both email address and password first.' });
+      return;
+    }
+    if (newAccount.provider === 'custom' && !newAccount.smtp_host.trim()) {
+      setAccountStatusMsg({ type: 'error', text: 'Please enter the SMTP Host for your custom email.' });
+      return;
+    }
+    setTestingConnection(true);
+    setAccountStatusMsg(null);
+    try {
+      const res = await authFetch(`${API_URL}/api/campaigns/accounts/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newAccount)
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        setAccountStatusMsg({ type: 'error', text: data.error || 'SMTP connection failed.' });
+      } else {
+        setAccountStatusMsg({ type: 'success', text: data.message || 'SMTP connection verified successfully!' });
+      }
+    } catch (e) {
+      setAccountStatusMsg({ type: 'error', text: 'Network error while testing SMTP connection.' });
+    }
+    setTestingConnection(false);
+  };
+
   const handleAddAccount = async (e) => {
     e.preventDefault();
     if (limits && !limits.canAddAccount) {
       alert(limits.accountLimitReached 
-        ? "You've reached the Gmail account limit for your current plan." 
+        ? "You've reached the email account limit for your current plan." 
         : "Please upgrade your plan to add sending accounts.");
       return;
     }
     setLoading(true);
+    setAccountStatusMsg(null);
     try {
       const res = await authFetch(`${API_URL}/api/campaigns/accounts`, {
         method: 'POST',
@@ -287,13 +417,25 @@ function Campaigns() {
       });
       const data = await res.json();
       if (!res.ok || data.error) {
-        alert(data.error || "Error adding account");
+        setAccountStatusMsg({ type: 'error', text: data.error || "Error adding account" });
       } else {
-        setNewAccount({ email: '', app_password: '' });
+        const preset = EMAIL_PROVIDER_PRESETS[newAccount.provider] || EMAIL_PROVIDER_PRESETS.gmail;
+        setNewAccount({
+          provider: newAccount.provider,
+          email: '',
+          app_password: '',
+          sender_name: '',
+          smtp_host: preset.smtp_host,
+          smtp_port: preset.smtp_port,
+          smtp_secure: preset.smtp_secure,
+          imap_host: preset.imap_host,
+          imap_port: preset.imap_port
+        });
+        setAccountStatusMsg({ type: 'success', text: `Connected ${data.email} successfully!` });
         fetchData();
       }
     } catch (e) {
-      alert("Error adding account");
+      setAccountStatusMsg({ type: 'error', text: "Error adding account" });
     }
     setLoading(false);
   };
@@ -491,7 +633,7 @@ function Campaigns() {
       <div className="campaigns-header">
         <div className="campaigns-title-group">
           <h1>Campaign Studio</h1>
-          <p>Automate your cold email outreach using rotating Gmail App Passwords.</p>
+          <p>Automate your cold email outreach using Gmail, Zoho Mail, Outlook, or Custom SMTP accounts.</p>
         </div>
 
         {/* Rotating Border Live Toggle for Gmail Accounts Only */}
@@ -549,7 +691,7 @@ function Campaigns() {
             {/* 1. Explicit Sender Account Selector */}
             <div className="form-group">
               <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>Send From Gmail Account <strong style={{color: '#ef4444'}}>*</strong></span>
+                <span>Send From Email Account <strong style={{color: '#ef4444'}}>*</strong></span>
                 <span 
                   onClick={() => setActiveTab('ACCOUNTS')} 
                   style={{ fontSize: '12px', color: 'var(--primary)', cursor: 'pointer', fontWeight: 600, textDecoration: 'underline' }}
@@ -562,10 +704,10 @@ function Campaigns() {
                 <div style={{ background: 'rgba(234, 179, 8, 0.08)', border: '1px solid rgba(234, 179, 8, 0.3)', borderRadius: '8px', padding: '12px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#b45309', fontSize: '13px' }}>
                     <AlertCircle size={16} />
-                    <span>No Gmail sending account connected yet.</span>
+                    <span>No sending email account connected yet.</span>
                   </div>
                   <button type="button" className="btn-primary" style={{ padding: '4px 10px', fontSize: '12px' }} onClick={() => setActiveTab('ACCOUNTS')}>
-                    + Add Gmail Account
+                    + Add Email Account
                   </button>
                 </div>
               ) : (
@@ -575,10 +717,10 @@ function Campaigns() {
                   value={newCampaign.sender_account_id} 
                   onChange={e => setNewCampaign({ ...newCampaign, sender_account_id: e.target.value })}
                 >
-                  <option value="">-- Select Your Connected Gmail Account --</option>
+                  <option value="">-- Select Your Connected Email Account --</option>
                   {accounts.map(acc => (
                     <option key={acc.id} value={acc.id} disabled={acc.status !== 'ACTIVE'}>
-                      {acc.email} {acc.status !== 'ACTIVE' ? `(${acc.status})` : `(${acc.daily_sent_count || 0}/400 safe limit)`}
+                      {acc.email} [{getProviderBadgeLabel(acc.provider)}] {acc.status !== 'ACTIVE' ? `(${acc.status})` : `(${acc.daily_sent_count || 0}/400 safe limit)`}
                     </option>
                   ))}
                 </select>
@@ -762,7 +904,7 @@ function Campaigns() {
 
           <div className="card">
             <div className="card-header-flex">
-              <h2 style={{margin: 0}}>Add Gmail Account</h2>
+              <h2 style={{margin: 0}}>Add Sending Account</h2>
               <span className="badge" style={{background: limits?.accountLimitReached ? 'rgba(239, 68, 68, 0.15)' : 'rgba(34, 197, 94, 0.15)', color: limits?.accountLimitReached ? '#ef4444' : '#22c55e', border: 'none', padding: '4px 10px'}}>
                 {accounts.length} / {limits?.maxAccounts || 1} Accounts Used
               </span>
@@ -771,47 +913,186 @@ function Campaigns() {
             {limits?.accountLimitReached && (
               <div style={{background: 'rgba(239, 68, 68, 0.08)', border: '1px solid rgba(239, 68, 68, 0.25)', borderRadius: '8px', padding: '12px', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '10px', color: '#ef4444', fontSize: '13px'}}>
                 <AlertCircle size={16} style={{flexShrink: 0}} />
-                <span>You've reached the Gmail account limit for your current plan.</span>
+                <span>You've reached the email account limit for your current plan.</span>
               </div>
             )}
 
-            <form onSubmit={handleAddAccount} className="account-form">
-              <div className="form-group account-form-group">
-                <label>Gmail Address</label>
-                <input 
-                  type="email" 
-                  className="form-input" 
-                  required 
-                  disabled={limits?.accountLimitReached || loading}
-                  value={newAccount.email} 
-                  onChange={e => setNewAccount({...newAccount, email: e.target.value})} 
-                  placeholder="you@gmail.com" 
-                />
+            {/* Email Provider Selector Pills */}
+            <div className="provider-selector-section">
+              <label className="provider-selector-label">Choose Email Provider</label>
+              <div className="provider-pills-row">
+                {Object.entries(EMAIL_PROVIDER_PRESETS).map(([key, cfg]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`provider-pill-btn ${newAccount.provider === key ? 'active' : ''}`}
+                    onClick={() => handleProviderSelect(key)}
+                    disabled={limits?.accountLimitReached || loading || testingConnection}
+                  >
+                    {cfg.label}
+                  </button>
+                ))}
               </div>
-              <div className="form-group account-form-group">
-                <label>16-Digit App Password</label>
-                <input 
-                  type="password" 
-                  className="form-input" 
-                  required 
-                  disabled={limits?.accountLimitReached || loading}
-                  value={newAccount.app_password} 
-                  onChange={e => setNewAccount({...newAccount, app_password: e.target.value})} 
-                  placeholder="abcd efgh ijkl mnop" 
-                />
+            </div>
+
+            {accountStatusMsg && (
+              <div className={`account-status-banner ${accountStatusMsg.type}`}>
+                {accountStatusMsg.type === 'success' ? <CheckCircle2 size={16} style={{flexShrink: 0}} /> : <AlertCircle size={16} style={{flexShrink: 0}} />}
+                <span>{accountStatusMsg.text}</span>
               </div>
-              <button 
-                type="submit" 
-                className="btn-primary account-submit-btn" 
-                disabled={loading || limits?.accountLimitReached}
-                title={limits?.accountLimitReached ? "Account limit reached" : ""}
-              >
-                <UserPlus size={16} /> Add Account
-              </button>
+            )}
+
+            <form onSubmit={handleAddAccount} className="account-form-stacked">
+              <div className="account-form-row">
+                <div className="form-group account-form-group">
+                  <label>Email Address</label>
+                  <input 
+                    type="email" 
+                    className="form-input" 
+                    required 
+                    disabled={limits?.accountLimitReached || loading || testingConnection}
+                    value={newAccount.email} 
+                    onChange={e => setNewAccount({...newAccount, email: e.target.value})} 
+                    placeholder={EMAIL_PROVIDER_PRESETS[newAccount.provider]?.emailPlaceholder || 'you@yourdomain.com'} 
+                  />
+                </div>
+                <div className="form-group account-form-group">
+                  <label>{EMAIL_PROVIDER_PRESETS[newAccount.provider]?.passLabel || 'App Password / SMTP Password'}</label>
+                  <input 
+                    type="password" 
+                    className="form-input" 
+                    required 
+                    disabled={limits?.accountLimitReached || loading || testingConnection}
+                    value={newAccount.app_password} 
+                    onChange={e => setNewAccount({...newAccount, app_password: e.target.value})} 
+                    placeholder={EMAIL_PROVIDER_PRESETS[newAccount.provider]?.passPlaceholder || 'Password'} 
+                  />
+                </div>
+                <div className="form-group account-form-group">
+                  <label>Sender Name <span style={{fontWeight: 400, color: 'var(--text-muted)'}}>(Optional)</span></label>
+                  <input 
+                    type="text" 
+                    className="form-input" 
+                    disabled={limits?.accountLimitReached || loading || testingConnection}
+                    value={newAccount.sender_name} 
+                    onChange={e => setNewAccount({...newAccount, sender_name: e.target.value})} 
+                    placeholder="e.g. Devang Goswami" 
+                  />
+                </div>
+              </div>
+
+              {/* Toggle for Advanced SMTP/IMAP on preset providers */}
+              {newAccount.provider !== 'custom' && (
+                <div className="advanced-smtp-toggle-row">
+                  <button
+                    type="button"
+                    className="btn-link-subtle"
+                    onClick={() => setShowAdvancedSmtp(!showAdvancedSmtp)}
+                  >
+                    <Settings size={13} />
+                    <span>{showAdvancedSmtp ? 'Hide' : 'Show'} SMTP / IMAP Server Settings ({newAccount.smtp_host}:{newAccount.smtp_port})</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Custom / Advanced SMTP & IMAP Configuration */}
+              {(newAccount.provider === 'custom' || showAdvancedSmtp) && (
+                <div className="smtp-advanced-grid">
+                  <div className="form-group">
+                    <label>SMTP Host <strong style={{color: '#ef4444'}}>*</strong></label>
+                    <input
+                      type="text"
+                      className="form-input"
+                      required={newAccount.provider === 'custom'}
+                      disabled={limits?.accountLimitReached || loading || testingConnection}
+                      value={newAccount.smtp_host}
+                      onChange={e => setNewAccount({...newAccount, smtp_host: e.target.value})}
+                      placeholder="e.g. smtp.zoho.in or smtp.hostinger.com"
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>SMTP Port</label>
+                    <select
+                      className="form-input"
+                      disabled={limits?.accountLimitReached || loading || testingConnection}
+                      value={newAccount.smtp_port}
+                      onChange={e => {
+                        const port = Number(e.target.value);
+                        setNewAccount({...newAccount, smtp_port: port, smtp_secure: port === 465});
+                      }}
+                    >
+                      <option value={465}>465 (SSL/TLS - Recommended)</option>
+                      <option value={587}>587 (STARTTLS)</option>
+                      <option value={25}>25 (Standard)</option>
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label>IMAP Host <span style={{fontWeight: 400, color: 'var(--text-muted)'}}>(Optional, for Inbox Sync)</span></label>
+                    <input
+                      type="text"
+                      className="form-input"
+                      disabled={limits?.accountLimitReached || loading || testingConnection}
+                      value={newAccount.imap_host}
+                      onChange={e => setNewAccount({...newAccount, imap_host: e.target.value})}
+                      placeholder="e.g. imap.zoho.in or imap.hostinger.com"
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>IMAP Port</label>
+                    <input
+                      type="number"
+                      className="form-input"
+                      disabled={limits?.accountLimitReached || loading || testingConnection}
+                      value={newAccount.imap_port}
+                      onChange={e => setNewAccount({...newAccount, imap_port: Number(e.target.value) || 993})}
+                      placeholder="993"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="account-form-actions">
+                <button
+                  type="button"
+                  className="btn-secondary account-test-btn"
+                  onClick={handleTestAccountConnection}
+                  disabled={loading || testingConnection || limits?.accountLimitReached}
+                >
+                  <Activity size={15} /> {testingConnection ? 'Testing SMTP...' : 'Test Connection'}
+                </button>
+                <button 
+                  type="submit" 
+                  className="btn-primary account-submit-btn" 
+                  disabled={loading || testingConnection || limits?.accountLimitReached}
+                  title={limits?.accountLimitReached ? "Account limit reached" : ""}
+                >
+                  <UserPlus size={16} /> {loading ? 'Verifying & Saving...' : 'Verify & Add Account'}
+                </button>
+              </div>
             </form>
-            <span className="help-text" style={{marginTop: '12px', display: 'block', lineHeight: '1.6'}}>
-              Note: You must enable 2-Step Verification on your Google Account. Direct Link: <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer" style={{color: 'var(--primary)', fontWeight: 700, textDecoration: 'underline'}}>Generate 16-Digit App Password ↗</a>. Value Plus (₹299) allows 1 Gmail account up to 400 emails/day; Value Pack (₹499) allows up to 4 Gmail accounts up to 1,600 emails/day.
-            </span>
+
+            {/* Provider-specific Setup Hint */}
+            {newAccount.provider === 'gmail' && (
+              <span className="help-text" style={{marginTop: '12px', display: 'block', lineHeight: '1.6'}}>
+                <strong>Gmail Setup:</strong> Enable 2-Step Verification on your Google Account and generate a 16-digit App Password: <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer" style={{color: 'var(--primary)', fontWeight: 700, textDecoration: 'underline'}}>Generate Google App Password ↗</a>.
+              </span>
+            )}
+            {(newAccount.provider === 'zoho_in' || newAccount.provider === 'zoho_com') && (
+              <span className="help-text" style={{marginTop: '12px', display: 'block', lineHeight: '1.6'}}>
+                <strong>Zoho Mail Setup ({newAccount.provider === 'zoho_in' ? 'India – smtp.zoho.in' : 'Global – smtp.zoho.com'}):</strong> Works with both <code>@zohomail</code> and custom domain emails hosted on Zoho. Make sure <strong>IMAP/SMTP Access</strong> is enabled in Zoho Mail Settings, and if 2FA is enabled, generate an App-Specific Password here: <a href={newAccount.provider === 'zoho_in' ? 'https://accounts.zoho.in/home#security/security_pwd' : 'https://accounts.zoho.com/home#security/security_pwd'} target="_blank" rel="noreferrer" style={{color: 'var(--primary)', fontWeight: 700, textDecoration: 'underline'}}>Zoho App Passwords ↗</a>. (If India fails, try Global <code>.com</code> or vice versa.)
+              </span>
+            )}
+            {newAccount.provider === 'outlook' && (
+              <span className="help-text" style={{marginTop: '12px', display: 'block', lineHeight: '1.6'}}>
+                <strong>Outlook / Microsoft 365 Setup:</strong> Uses <code>smtp.office365.com</code> (Port 587 STARTTLS). Ensure Authenticated SMTP is enabled for your mailbox in Microsoft 365 Admin Center.
+              </span>
+            )}
+            {newAccount.provider === 'custom' && (
+              <span className="help-text" style={{marginTop: '12px', display: 'block', lineHeight: '1.6'}}>
+                <strong>Custom SMTP / IMAP:</strong> Connect Hostinger, GoDaddy, Titan, cPanel, or any custom domain email. Enter your provider&apos;s SMTP Host &amp; Port (usually <code>465</code> SSL or <code>587</code> TLS). Add IMAP Host to also sync replies in the Inbox tab.
+              </span>
+            )}
+
             <span className="help-text" style={{marginTop: '8px', display: 'block', lineHeight: '1.6', color: 'var(--text-muted)'}}>
               💬 Stuck or need assistance adding your account? Please <Link to="/help" style={{color: 'var(--primary)', fontWeight: 700, textDecoration: 'underline'}}>raise a support ticket</Link> and our team will help you set it up.
             </span>
@@ -826,6 +1107,7 @@ function Campaigns() {
                 <thead>
                   <tr>
                     <th>Email Address</th>
+                    <th>Provider</th>
                     <th>Status</th>
                     <th>Sent Today</th>
                     <th>Actions</th>
@@ -833,10 +1115,18 @@ function Campaigns() {
                 </thead>
                 <tbody>
                   {accounts.length === 0 ? (
-                    <tr><td colSpan="4">No accounts added yet.</td></tr>
+                    <tr><td colSpan="5">No accounts added yet.</td></tr>
                   ) : accounts.map(acc => (
                     <tr key={acc.id}>
-                      <td><strong>{acc.email}</strong></td>
+                      <td>
+                        <strong>{acc.email}</strong>
+                        {acc.sender_name && <div style={{fontSize: '11.5px', color: '#64748b'}}>{acc.sender_name}</div>}
+                      </td>
+                      <td>
+                        <span className={`provider-badge provider-${(acc.provider || 'gmail').toLowerCase()}`}>
+                          {getProviderBadgeLabel(acc.provider)}
+                        </span>
+                      </td>
                       <td><span className={`badge ${acc.status.toLowerCase()}`}>{acc.status}</span></td>
                       <td>{acc.daily_sent_count} / 400 <span style={{fontSize: '10px', color: '#94a3b8'}}>(Safe Limit)</span></td>
                       <td>
@@ -855,7 +1145,12 @@ function Campaigns() {
               ) : accounts.map(acc => (
                 <div key={acc.id} className="mobile-account-card">
                   <div className="mobile-acc-top">
-                    <div className="mobile-acc-email">{acc.email}</div>
+                    <div className="mobile-acc-email">
+                      {acc.email}
+                      <span className={`provider-badge provider-${(acc.provider || 'gmail').toLowerCase()}`} style={{marginLeft: '6px'}}>
+                        {getProviderBadgeLabel(acc.provider)}
+                      </span>
+                    </div>
                     <span className={`badge ${acc.status.toLowerCase()}`}>{acc.status}</span>
                   </div>
                   <div className="mobile-acc-bottom">

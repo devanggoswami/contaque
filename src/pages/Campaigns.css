@@ -1643,3 +1643,198 @@ input.form-input:focus, select.form-select:focus, textarea.form-textarea:focus {
   border-color: #fda4af;
 }
 
+/* ==========================================================================
+   Multi-Provider Email Account Form (Gmail, Zoho, Outlook, Custom SMTP)
+   ========================================================================== */
+.provider-selector-section {
+  margin-bottom: 16px;
+}
+
+.provider-selector-label {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-secondary, #475569);
+  margin-bottom: 8px;
+}
+
+.provider-pills-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.provider-pill-btn {
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color, #cbd5e1);
+  background: var(--bg-card, #ffffff);
+  color: var(--text-main, #334155);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.provider-pill-btn:hover:not(:disabled) {
+  border-color: var(--primary, #2563eb);
+  color: var(--primary, #2563eb);
+  background: rgba(37, 99, 235, 0.04);
+}
+
+.provider-pill-btn.active {
+  background: var(--primary, #2563eb);
+  color: #ffffff;
+  border-color: var(--primary, #2563eb);
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
+}
+
+.provider-pill-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.account-status-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  margin-bottom: 14px;
+}
+
+.account-status-banner.success {
+  background: rgba(34, 197, 94, 0.1);
+  border: 1px solid rgba(34, 197, 94, 0.3);
+  color: #15803d;
+}
+
+.account-status-banner.error {
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.28);
+  color: #dc2626;
+}
+
+.account-form-stacked {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.account-form-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+}
+
+.advanced-smtp-toggle-row {
+  margin-top: -4px;
+}
+
+.btn-link-subtle {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--primary, #2563eb);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-link-subtle:hover {
+  text-decoration: underline;
+}
+
+.smtp-advanced-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 14px;
+  padding: 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+
+.smtp-advanced-grid .form-group {
+  margin-bottom: 0;
+}
+
+.account-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.account-test-btn {
+  height: 42px;
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.provider-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #e2e8f0;
+}
+
+.provider-badge.provider-gmail {
+  background: rgba(234, 67, 53, 0.1);
+  color: #c5221f;
+  border-color: rgba(234, 67, 53, 0.22);
+}
+
+.provider-badge.provider-zoho_in,
+.provider-badge.provider-zoho_com {
+  background: rgba(245, 158, 11, 0.12);
+  color: #b45309;
+  border-color: rgba(245, 158, 11, 0.3);
+}
+
+.provider-badge.provider-outlook {
+  background: rgba(14, 165, 233, 0.12);
+  color: #0369a1;
+  border-color: rgba(14, 165, 233, 0.28);
+}
+
+.provider-badge.provider-custom {
+  background: rgba(99, 102, 241, 0.1);
+  color: #4338ca;
+  border-color: rgba(99, 102, 241, 0.25);
+}
+
+@media (max-width: 900px) {
+  .account-form-row {
+    grid-template-columns: 1fr;
+  }
+  .smtp-advanced-grid {
+    grid-template-columns: 1fr;
+  }
+  .account-form-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .account-test-btn {
+    width: 100%;
+    height: 36px;
+  }
+}
+

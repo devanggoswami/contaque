@@ -3,19 +3,17 @@ const router = express.Router();
 const db = require('../db');
 const { syncAllAccounts } = require('../utils/imapSync');
 const { requireAuth } = require('../utils/auth');
+const { createSmtpTransporter, resolveAccountConfig } = require('../utils/mailer');
 
 // Enforce strict authentication on all inbox endpoints
 router.use(requireAuth);
 
-const sendReplyEmail = async (fromEmail, appPassword, toEmail, subject, text, html, inReplyTo) => {
-  const nodemailer = require('nodemailer');
-  const transporter = nodemailer.createTransport({
-    service: 'gmail',
-    auth: { user: fromEmail.trim(), pass: appPassword.replace(/\s+/g, '') }
-  });
+const sendReplyEmail = async (account, toEmail, subject, text, html, inReplyTo) => {
+  const cfg = resolveAccountConfig(account);
+  const transporter = createSmtpTransporter(account);
 
   const mailOptions = {
-    from: `"${fromEmail.split('@')[0]}" <${fromEmail.trim()}>`,
+    from: `"${cfg.sender_name}" <${cfg.email}>`,
     to: toEmail,
     subject: subject,
     text: text,
@@ -92,7 +90,8 @@ router.post('/reply', async (req, res) => {
   const { thread_id, text, html } = req.body;
   try {
     const threadRes = await db.query(`
-      SELECT t.*, e.email as account_email, e.app_password 
+      SELECT t.*, e.email as account_email, e.app_password,
+             e.provider, e.sender_name, e.smtp_host, e.smtp_port, e.smtp_secure
       FROM inbox_threads t 
       JOIN email_accounts e ON t.account_id = e.id 
       WHERE t.id = $1 AND (t.user_id = $2 OR e.user_id = $2)`, 
@@ -117,8 +116,15 @@ router.post('/reply', async (req, res) => {
     }
     
     const info = await sendReplyEmail(
-      thread.account_email.trim(), 
-      thread.app_password, 
+      {
+        email: thread.account_email,
+        app_password: thread.app_password,
+        provider: thread.provider,
+        sender_name: thread.sender_name,
+        smtp_host: thread.smtp_host,
+        smtp_port: thread.smtp_port,
+        smtp_secure: thread.smtp_secure
+      },
       thread.lead_email.trim(), 
       subject, text, html, inReplyTo
     );

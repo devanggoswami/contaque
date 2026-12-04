@@ -59,18 +59,157 @@ const sendViaBrevo = async (fromEmail, fromName, toEmail, subject, htmlBody, att
   return { messageId: data.messageId || `brevo-${Date.now()}`, response: 'Sent via Brevo' };
 };
 
-// Send email via Gmail SMTP directly (only works on local dev / paid hosting)
-const sendViaGmailSMTP = async (account, toEmail, subject, htmlBody, mailAttachments = []) => {
-  const transporter = nodemailer.createTransport({
-    service: 'gmail',
+// ============================================================
+// MULTI-PROVIDER SMTP / IMAP CONFIGURATION & TRANSPORTER
+// Supports Gmail, Zoho Mail (India & Global), Outlook, Custom SMTP
+// ============================================================
+
+const PROVIDER_PRESETS = {
+  gmail: {
+    label: 'Gmail',
+    smtp_host: 'smtp.gmail.com',
+    smtp_port: 465,
+    smtp_secure: true,
+    imap_host: 'imap.gmail.com',
+    imap_port: 993
+  },
+  zoho_in: {
+    label: 'Zoho Mail (India)',
+    smtp_host: 'smtp.zoho.in',
+    smtp_port: 465,
+    smtp_secure: true,
+    imap_host: 'imap.zoho.in',
+    imap_port: 993
+  },
+  zoho_com: {
+    label: 'Zoho Mail (Global)',
+    smtp_host: 'smtp.zoho.com',
+    smtp_port: 465,
+    smtp_secure: true,
+    imap_host: 'imap.zoho.com',
+    imap_port: 993
+  },
+  outlook: {
+    label: 'Outlook / Office 365',
+    smtp_host: 'smtp.office365.com',
+    smtp_port: 587,
+    smtp_secure: false,
+    imap_host: 'outlook.office365.com',
+    imap_port: 993
+  }
+};
+
+let columnsEnsured = false;
+const ensureEmailAccountColumns = async () => {
+  if (columnsEnsured) return;
+  try {
+    await db.query(`
+      ALTER TABLE email_accounts
+      ADD COLUMN IF NOT EXISTS provider VARCHAR(50) DEFAULT 'gmail',
+      ADD COLUMN IF NOT EXISTS sender_name VARCHAR(255),
+      ADD COLUMN IF NOT EXISTS smtp_host VARCHAR(255),
+      ADD COLUMN IF NOT EXISTS smtp_port INTEGER DEFAULT 465,
+      ADD COLUMN IF NOT EXISTS smtp_secure BOOLEAN DEFAULT true,
+      ADD COLUMN IF NOT EXISTS imap_host VARCHAR(255),
+      ADD COLUMN IF NOT EXISTS imap_port INTEGER DEFAULT 993;
+    `);
+    columnsEnsured = true;
+  } catch (err) {
+    console.error('[Mailer] ensureEmailAccountColumns warning:', err.message);
+  }
+};
+
+const resolveAccountConfig = (account = {}) => {
+  const provider = (account.provider || 'gmail').toLowerCase().trim();
+  const preset = PROVIDER_PRESETS[provider] || null;
+
+  const smtp_host = (account.smtp_host && String(account.smtp_host).trim())
+    || (preset ? preset.smtp_host : 'smtp.gmail.com');
+  const smtp_port = Number(account.smtp_port) || (preset ? preset.smtp_port : 465);
+  const smtp_secure = account.smtp_secure !== undefined && account.smtp_secure !== null
+    ? Boolean(account.smtp_secure)
+    : (preset ? preset.smtp_secure : smtp_port === 465);
+
+  const imap_host = (account.imap_host && String(account.imap_host).trim())
+    || (preset ? preset.imap_host : null);
+  const imap_port = Number(account.imap_port) || (preset ? preset.imap_port : 993);
+
+  const rawPass = String(account.app_password || '');
+  const pass = provider === 'gmail' ? rawPass.replace(/\s+/g, '') : rawPass.trim();
+
+  return {
+    provider,
+    email: String(account.email || '').trim(),
+    pass,
+    sender_name: (account.sender_name && String(account.sender_name).trim()) || String(account.email || '').trim().split('@')[0],
+    smtp_host,
+    smtp_port,
+    smtp_secure,
+    imap_host,
+    imap_port
+  };
+};
+
+const createSmtpTransporter = (account) => {
+  const cfg = resolveAccountConfig(account);
+
+  if (cfg.provider === 'gmail' && (!account.smtp_host || cfg.smtp_host === 'smtp.gmail.com')) {
+    return nodemailer.createTransport({
+      service: 'gmail',
+      auth: {
+        user: cfg.email,
+        pass: cfg.pass
+      },
+      connectionTimeout: 15000,
+      greetingTimeout: 15000,
+      socketTimeout: 20000
+    });
+  }
+
+  return nodemailer.createTransport({
+    host: cfg.smtp_host,
+    port: cfg.smtp_port,
+    secure: cfg.smtp_secure,
     auth: {
-      user: account.email.trim(),
-      pass: account.app_password.replace(/\s+/g, '')
-    }
+      user: cfg.email,
+      pass: cfg.pass
+    },
+    connectionTimeout: 15000,
+    greetingTimeout: 15000,
+    socketTimeout: 20000
   });
+};
+
+const verifySmtpAccount = async (account) => {
+  const cfg = resolveAccountConfig(account);
+  const transporter = createSmtpTransporter(account);
+  try {
+    await transporter.verify();
+    return { success: true, config: cfg };
+  } catch (err) {
+    let hint = err.message;
+    if (cfg.provider === 'zoho_in' || cfg.provider === 'zoho_com') {
+      hint = `Zoho SMTP verification failed (${cfg.smtp_host}:${cfg.smtp_port}): ${err.message}. Tip: Check if your Zoho account is on India (.in) vs Global (.com), enable IMAP/SMTP access in Zoho Mail settings, and use a Zoho App-Specific Password if 2FA is enabled.`;
+    } else if (cfg.provider === 'gmail') {
+      hint = `Gmail SMTP verification failed: ${err.message}. Tip: Enable 2-Step Verification and use a 16-digit Google App Password.`;
+    } else {
+      hint = `SMTP verification failed (${cfg.smtp_host}:${cfg.smtp_port}): ${err.message}. Please double-check your SMTP host, port, SSL/TLS setting, and password.`;
+    }
+    const enhancedErr = new Error(hint);
+    enhancedErr.code = err.code;
+    throw enhancedErr;
+  } finally {
+    try { transporter.close(); } catch (_) {}
+  }
+};
+
+// Send email via configured SMTP (Gmail, Zoho, Outlook, Custom SMTP)
+const sendViaGmailSMTP = async (account, toEmail, subject, htmlBody, mailAttachments = []) => {
+  const cfg = resolveAccountConfig(account);
+  const transporter = createSmtpTransporter(account);
 
   const mailOptions = {
-    from: `"${account.email.split('@')[0]}" <${account.email.trim()}>`,
+    from: `"${cfg.sender_name}" <${cfg.email}>`,
     to: toEmail.trim(),
     subject: subject,
     html: htmlBody
@@ -400,7 +539,12 @@ module.exports = {
   sendVerificationEmail,
   sendSupportTicketEmail,
   parseTemplate,
-  getAvailableAccount
+  getAvailableAccount,
+  PROVIDER_PRESETS,
+  ensureEmailAccountColumns,
+  resolveAccountConfig,
+  createSmtpTransporter,
+  verifySmtpAccount
 };
 
 

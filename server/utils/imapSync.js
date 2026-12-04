@@ -1,17 +1,24 @@
 const { ImapFlow } = require('imapflow');
 const simpleParser = require('mailparser').simpleParser;
 const db = require('../db');
+const { resolveAccountConfig } = require('./mailer');
 
 async function syncAccountInbox(account) {
-  console.log(`Starting sync for ${account.email}`);
+  const cfg = resolveAccountConfig(account);
+  if (!cfg.imap_host) {
+    console.log(`[IMAP] Skipping inbox sync for ${cfg.email} (no IMAP host configured for provider: ${cfg.provider})`);
+    return { success: true, count: 0 };
+  }
+
+  console.log(`Starting sync for ${cfg.email} via ${cfg.imap_host}:${cfg.imap_port}`);
   
   const client = new ImapFlow({
-    host: 'imap.gmail.com',
-    port: 993,
-    secure: true,
+    host: cfg.imap_host,
+    port: cfg.imap_port || 993,
+    secure: (cfg.imap_port || 993) === 993,
     auth: {
-      user: account.email,
-      pass: account.app_password
+      user: cfg.email,
+      pass: cfg.pass
     },
     logger: false 
   });

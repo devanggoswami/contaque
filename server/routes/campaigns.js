@@ -144,8 +144,10 @@ router.get('/limits', async (req, res) => {
 
 router.get('/accounts', async (req, res) => {
   try {
+    await mailer.ensureEmailAccountColumns();
     const result = await db.query(
-      'SELECT id, email, daily_sent_count, status, created_at FROM email_accounts WHERE user_id = $1 ORDER BY id DESC',
+      `SELECT id, email, provider, sender_name, smtp_host, smtp_port, smtp_secure, imap_host, imap_port, daily_sent_count, status, created_at 
+       FROM email_accounts WHERE user_id = $1 ORDER BY id DESC`,
       [req.user.id]
     );
     res.json(result.rows);
@@ -154,19 +156,70 @@ router.get('/accounts', async (req, res) => {
   }
 });
 
-router.post('/accounts', async (req, res) => {
-  const { email, app_password } = req.body;
+// Test SMTP credentials before adding an account
+router.post('/accounts/test', async (req, res) => {
+  const { email, app_password, provider = 'gmail', sender_name, smtp_host, smtp_port, smtp_secure, imap_host, imap_port } = req.body;
   if (!email || !app_password) {
-    return res.status(400).json({ error: 'Email and app password are required' });
+    return res.status(400).json({ error: 'Email and password are required' });
+  }
+  const cleanProvider = String(provider || 'gmail').toLowerCase().trim();
+  if (cleanProvider === 'custom' && (!smtp_host || !String(smtp_host).trim())) {
+    return res.status(400).json({ error: 'SMTP Host is required for Custom SMTP accounts.' });
   }
 
   try {
+    const verification = await mailer.verifySmtpAccount({
+      email,
+      app_password,
+      provider: cleanProvider,
+      sender_name,
+      smtp_host,
+      smtp_port,
+      smtp_secure,
+      imap_host,
+      imap_port
+    });
+    res.json({
+      success: true,
+      message: `SMTP connection verified successfully (${verification.config.smtp_host}:${verification.config.smtp_port})`
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post('/accounts', async (req, res) => {
+  const {
+    email,
+    app_password,
+    provider = 'gmail',
+    sender_name = '',
+    smtp_host = '',
+    smtp_port,
+    smtp_secure,
+    imap_host = '',
+    imap_port,
+    skip_verify = false
+  } = req.body;
+
+  if (!email || !app_password) {
+    return res.status(400).json({ error: 'Email and password are required' });
+  }
+
+  const cleanProvider = String(provider || 'gmail').toLowerCase().trim();
+  if (cleanProvider === 'custom' && (!smtp_host || !String(smtp_host).trim())) {
+    return res.status(400).json({ error: 'SMTP Host is required for Custom SMTP accounts.' });
+  }
+
+  try {
+    await mailer.ensureEmailAccountColumns();
+
     // 1. Authoritative Server-Side Plan Entitlement Check
     const entitlement = await getUserPlanEntitlement(req.user.id);
 
     if (!entitlement.emailCampaignsEnabled || entitlement.maxAccounts <= 0) {
       return res.status(403).json({ 
-        error: 'Email campaigns and Gmail sending accounts are not included in your current plan. Please upgrade to Value Plus (1 account · 400 emails/day) or Value Pack (4 accounts · 1,600 emails/day).' 
+        error: 'Email campaigns and sending accounts are not included in your current plan. Please upgrade to Value Plus (1 account · 400 emails/day) or Value Pack (4 accounts · 1,600 emails/day).' 
       });
     }
 
@@ -179,12 +232,22 @@ router.post('/accounts', async (req, res) => {
 
     if (currentCount >= entitlement.maxAccounts) {
       return res.status(403).json({ 
-        error: `You've reached the Gmail account limit for your current plan (${entitlement.planName} allows maximum ${entitlement.maxAccounts} account${entitlement.maxAccounts > 1 ? 's' : ''}). Please upgrade to add more accounts.` 
+        error: `You've reached the email account limit for your current plan (${entitlement.planName} allows maximum ${entitlement.maxAccounts} account${entitlement.maxAccounts > 1 ? 's' : ''}). Please upgrade to add more accounts.` 
       });
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const cleanPass = app_password.trim();
+    const resolved = mailer.resolveAccountConfig({
+      email: cleanEmail,
+      app_password,
+      provider: cleanProvider,
+      sender_name,
+      smtp_host,
+      smtp_port,
+      smtp_secure,
+      imap_host,
+      imap_port
+    });
 
     // Check duplicate account for this user
     const dupCheck = await db.query(
@@ -192,12 +255,44 @@ router.post('/accounts', async (req, res) => {
       [cleanEmail, req.user.id]
     );
     if (dupCheck.rows.length > 0) {
-      return res.status(400).json({ error: 'This Gmail account is already added to your sending accounts.' });
+      return res.status(400).json({ error: 'This email account is already added to your sending accounts.' });
+    }
+
+    // Verify SMTP connection before saving (unless explicitly skipped)
+    if (!skip_verify) {
+      try {
+        await mailer.verifySmtpAccount({
+          email: cleanEmail,
+          app_password: resolved.pass,
+          provider: resolved.provider,
+          sender_name: resolved.sender_name,
+          smtp_host: resolved.smtp_host,
+          smtp_port: resolved.smtp_port,
+          smtp_secure: resolved.smtp_secure,
+          imap_host: resolved.imap_host,
+          imap_port: resolved.imap_port
+        });
+      } catch (verifyErr) {
+        return res.status(400).json({ error: verifyErr.message });
+      }
     }
 
     const result = await db.query(
-      `INSERT INTO email_accounts (email, app_password, user_id) VALUES ($1, $2, $3) RETURNING id, email, status, daily_sent_count`,
-      [cleanEmail, cleanPass, req.user.id]
+      `INSERT INTO email_accounts (email, app_password, user_id, provider, sender_name, smtp_host, smtp_port, smtp_secure, imap_host, imap_port)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       RETURNING id, email, provider, sender_name, smtp_host, smtp_port, smtp_secure, imap_host, imap_port, status, daily_sent_count`,
+      [
+        cleanEmail,
+        resolved.pass,
+        req.user.id,
+        resolved.provider,
+        sender_name && String(sender_name).trim() ? String(sender_name).trim() : null,
+        resolved.smtp_host,
+        resolved.smtp_port,
+        resolved.smtp_secure,
+        resolved.imap_host,
+        resolved.imap_port
+      ]
     );
     res.json(result.rows[0]);
   } catch (err) {
