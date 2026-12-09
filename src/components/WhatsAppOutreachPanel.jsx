@@ -47,13 +47,20 @@ function WhatsAppOutreachPanel({ jobs = [] }) {
   const [variables, setVariables] = useState([]);
   const [mediaUrl, setMediaUrl] = useState('');
   const [mediaType, setMediaType] = useState('');
-  const [targetMode, setTargetMode] = useState('SPECIFIC'); // SPECIFIC | MANUAL
+  const [targetMode, setTargetMode] = useState('SPECIFIC'); // SPECIFIC (jobs) | LEADS (particular/bunch) | MANUAL
   const [selectedJobIds, setSelectedJobIds] = useState([]);
   const [manualPhones, setManualPhones] = useState('');
   const [jobSearch, setJobSearch] = useState('');
   const [paceKey, setPaceKey] = useState('SAFE_SLOW');
   const [creating, setCreating] = useState(false);
   const [composeMsg, setComposeMsg] = useState(null);
+
+  // Particular / Bunch of Leads Picker state
+  const [leadPickerJobId, setLeadPickerJobId] = useState('');
+  const [pickerLeads, setPickerLeads] = useState([]);
+  const [loadingPickerLeads, setLoadingPickerLeads] = useState(false);
+  const [leadPickerSearch, setLeadPickerSearch] = useState('');
+  const [selectedLeadIds, setSelectedLeadIds] = useState([]);
 
   const selectedTemplate = templates.find(t => `${t.name}__${t.language}` === selectedTplKey) || null;
 
@@ -196,8 +203,30 @@ function WhatsAppOutreachPanel({ jobs = [] }) {
     setSavingSettings(false);
   };
 
-  const handleCreateCampaign = async (e) => {
-    e.preventDefault();
+  const loadLeadsForPicker = useCallback(async (jobId) => {
+    setLeadPickerJobId(jobId);
+    if (!jobId) {
+      setPickerLeads([]);
+      return;
+    }
+    setLoadingPickerLeads(true);
+    try {
+      const res = await authFetch(`${API_URL}/api/jobs/${jobId}/leads`);
+      if (res.ok) {
+        const data = await res.json();
+        const withPhone = (Array.isArray(data) ? data : []).filter(l => {
+          const p = l.whatsapp || l.mobile || l.phone || '';
+          const digits = String(p).replace(/\D/g, '');
+          return digits.length >= 7;
+        });
+        setPickerLeads(withPhone);
+      }
+    } catch (e) {}
+    setLoadingPickerLeads(false);
+  }, [authFetch]);
+
+  const handleCreateCampaign = async (e, autoStart = false) => {
+    if (e && e.preventDefault) e.preventDefault();
     setComposeMsg(null);
 
     if (!settings.configured) {
@@ -214,6 +243,10 @@ function WhatsAppOutreachPanel({ jobs = [] }) {
     }
     if (targetMode === 'SPECIFIC' && selectedJobIds.length === 0) {
       setComposeMsg({ type: 'error', text: 'Please select at least one scraping job.' });
+      return;
+    }
+    if (targetMode === 'LEADS' && selectedLeadIds.length === 0) {
+      setComposeMsg({ type: 'error', text: 'Please select at least one lead from the lead picker.' });
       return;
     }
     if (targetMode === 'MANUAL' && !manualPhones.trim()) {
@@ -240,10 +273,12 @@ function WhatsAppOutreachPanel({ jobs = [] }) {
           mediaType,
           target_mode: targetMode,
           target_job_ids: selectedJobIds,
+          target_lead_ids: selectedLeadIds,
           manual_phones: manualPhones,
           pace_delay_seconds: pace.pace_delay_seconds,
           batch_size: pace.batch_size,
-          daily_cap: pace.daily_cap
+          daily_cap: pace.daily_cap,
+          auto_start: autoStart
         })
       });
       const data = await res.json();
@@ -252,10 +287,13 @@ function WhatsAppOutreachPanel({ jobs = [] }) {
       } else {
         setComposeMsg({
           type: 'success',
-          text: `WhatsApp campaign created! Queued ${data.queuedCount} unique phone numbers. Switch to WhatsApp Dashboard and click Start Outreach.`
+          text: autoStart
+            ? `WhatsApp campaign started! Sending to ${data.queuedCount} unique phone numbers at safe Meta pace.`
+            : `WhatsApp campaign saved as draft with ${data.queuedCount} unique phone numbers.`
         });
         setCampName('');
         setSelectedJobIds([]);
+        setSelectedLeadIds([]);
         setManualPhones('');
         fetchCampaigns();
         setSubTab('DASHBOARD');
@@ -434,7 +472,7 @@ function WhatsAppOutreachPanel({ jobs = [] }) {
             </div>
           )}
 
-          <form onSubmit={handleCreateCampaign}>
+          <form onSubmit={(e) => handleCreateCampaign(e, true)}>
             <div className="wa-form-two-col">
               <div className="form-group">
                 <label>Campaign Name <strong style={{ color: '#ef4444' }}>*</strong></label>
@@ -548,14 +586,26 @@ function WhatsAppOutreachPanel({ jobs = [] }) {
 
             {/* Target Recipients Mode */}
             <div className="form-group" style={{ marginTop: '16px' }}>
-              <label>Target Recipients (Phone / WhatsApp Numbers)</label>
+              <label>Target Recipients (Choose Job Data, Particular/Bunch of Leads, or Manual Phones)</label>
               <div className="wa-target-toggle">
                 <button
                   type="button"
                   className={`provider-pill-btn ${targetMode === 'SPECIFIC' ? 'active' : ''}`}
                   onClick={() => setTargetMode('SPECIFIC')}
                 >
-                  From Scraped Jobs
+                  Full Job(s) Data {selectedJobIds.length > 0 ? `(${selectedJobIds.length})` : ''}
+                </button>
+                <button
+                  type="button"
+                  className={`provider-pill-btn ${targetMode === 'LEADS' ? 'active' : ''}`}
+                  onClick={() => {
+                    setTargetMode('LEADS');
+                    if (!leadPickerJobId && jobs.length > 0) {
+                      loadLeadsForPicker(String(jobs[0].id));
+                    }
+                  }}
+                >
+                  Particular / Bunch of Leads {selectedLeadIds.length > 0 ? `(${selectedLeadIds.length})` : ''}
                 </button>
                 <button
                   type="button"
@@ -604,6 +654,145 @@ function WhatsAppOutreachPanel({ jobs = [] }) {
                   })}
                 </div>
               </div>
+            ) : targetMode === 'LEADS' ? (
+              <div className="wa-lead-picker-box">
+                <div className="wa-lead-picker-top">
+                  <div className="form-group" style={{ marginBottom: 0, flex: 1 }}>
+                    <label>Browse Leads From Job</label>
+                    <select
+                      className="form-input"
+                      value={leadPickerJobId}
+                      onChange={e => loadLeadsForPicker(e.target.value)}
+                    >
+                      <option value="">-- Select a Job to Pick Leads --</option>
+                      {jobs.map(j => (
+                        <option key={j.id} value={j.id}>
+                          Job #{j.id}: {j.keyword} in {j.location} ({j.valid_phones_count ?? j.fetched_count ?? 0} phones)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="wa-selected-leads-counter">
+                    <strong>{selectedLeadIds.length}</strong> lead(s) selected
+                    {selectedLeadIds.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn-link-subtle"
+                        style={{ color: '#dc2626', marginLeft: '8px' }}
+                        onClick={() => setSelectedLeadIds([])}
+                      >
+                        Clear All
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {leadPickerJobId && (
+                  <>
+                    <div className="wa-lead-picker-toolbar">
+                      <div className="wa-job-search-box" style={{ marginBottom: 0, flex: 1 }}>
+                        <Search size={14} />
+                        <input
+                          type="text"
+                          placeholder="Search lead by business name, phone, or address..."
+                          value={leadPickerSearch}
+                          onChange={e => setLeadPickerSearch(e.target.value)}
+                        />
+                      </div>
+                      <div className="wa-quick-select-btns">
+                        <button
+                          type="button"
+                          className="wa-var-chip"
+                          onClick={() => {
+                            const visibleIds = pickerLeads
+                              .filter(l => {
+                                const q = leadPickerSearch.toLowerCase();
+                                return !q || (l.name || '').toLowerCase().includes(q) || (l.phone || '').includes(q) || (l.address || '').toLowerCase().includes(q);
+                              })
+                              .slice(0, 20)
+                              .map(l => l.id);
+                            setSelectedLeadIds(prev => Array.from(new Set([...prev, ...visibleIds])));
+                          }}
+                        >
+                          + First 20
+                        </button>
+                        <button
+                          type="button"
+                          className="wa-var-chip"
+                          onClick={() => {
+                            const visibleIds = pickerLeads
+                              .filter(l => {
+                                const q = leadPickerSearch.toLowerCase();
+                                return !q || (l.name || '').toLowerCase().includes(q) || (l.phone || '').includes(q) || (l.address || '').toLowerCase().includes(q);
+                              })
+                              .slice(0, 50)
+                              .map(l => l.id);
+                            setSelectedLeadIds(prev => Array.from(new Set([...prev, ...visibleIds])));
+                          }}
+                        >
+                          + First 50
+                        </button>
+                        <button
+                          type="button"
+                          className="wa-var-chip"
+                          onClick={() => {
+                            const allIds = pickerLeads.map(l => l.id);
+                            setSelectedLeadIds(prev => Array.from(new Set([...prev, ...allIds])));
+                          }}
+                        >
+                          Select All ({pickerLeads.length})
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="wa-jobs-checklist" style={{ maxHeight: '260px' }}>
+                      {loadingPickerLeads ? (
+                        <div className="wa-empty-jobs">Loading leads with phone numbers...</div>
+                      ) : pickerLeads.length === 0 ? (
+                        <div className="wa-empty-jobs">No leads with valid phone numbers in this job.</div>
+                      ) : (
+                        pickerLeads
+                          .filter(l => {
+                            const q = leadPickerSearch.toLowerCase();
+                            if (!q) return true;
+                            return (
+                              (l.name || '').toLowerCase().includes(q) ||
+                              (l.phone || '').toLowerCase().includes(q) ||
+                              (l.mobile || '').toLowerCase().includes(q) ||
+                              (l.address || '').toLowerCase().includes(q)
+                            );
+                          })
+                          .map(lead => {
+                            const checked = selectedLeadIds.includes(lead.id);
+                            const displayPhone = lead.whatsapp
+                              ? lead.whatsapp.replace(/.*wa\.me\//i, '+')
+                              : (lead.mobile || lead.phone);
+                            return (
+                              <label key={lead.id} className={`wa-job-check-item ${checked ? 'checked' : ''}`}>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => {
+                                    setSelectedLeadIds(prev =>
+                                      prev.includes(lead.id) ? prev.filter(id => id !== lead.id) : [...prev, lead.id]
+                                    );
+                                  }}
+                                />
+                                <div className="wa-picker-lead-info">
+                                  <strong>{lead.name || 'Unnamed Business'}</strong>
+                                  <span className="wa-picker-lead-sub">
+                                    <code>{displayPhone}</code>
+                                    {lead.category ? ` · ${lead.category}` : ''}
+                                  </span>
+                                </div>
+                              </label>
+                            );
+                          })
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
             ) : (
               <div className="form-group">
                 <label>Manual Phone Numbers (with country code, one per line or comma separated)</label>
@@ -635,13 +824,24 @@ function WhatsAppOutreachPanel({ jobs = [] }) {
               </span>
             </div>
 
-            <button
-              type="submit"
-              className="btn-primary wa-launch-btn"
-              disabled={creating || !settings.configured}
-            >
-              <MessageCircle size={16} /> {creating ? 'Queueing WhatsApp Leads...' : 'Create & Queue WhatsApp Campaign'}
-            </button>
+            <div className="wa-submit-actions-row">
+              <button
+                type="submit"
+                className="btn-primary wa-launch-btn"
+                disabled={creating || !settings.configured}
+              >
+                <Play size={15} /> {creating ? 'Starting Campaign...' : 'Launch & Start WhatsApp Campaign'}
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={creating || !settings.configured}
+                onClick={(e) => handleCreateCampaign(e, false)}
+                style={{ padding: '10px 16px', fontWeight: 600 }}
+              >
+                Save as Draft
+              </button>
+            </div>
           </form>
         </div>
       )}

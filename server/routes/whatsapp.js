@@ -298,7 +298,7 @@ router.get('/campaigns', async (req, res) => {
   }
 });
 
-// POST /api/whatsapp/campaigns/create - Create a bulk WhatsApp campaign from jobs or manual phones
+// POST /api/whatsapp/campaigns/create - Create a bulk WhatsApp campaign from jobs, specific leads, or manual phones
 router.post('/campaigns/create', async (req, res) => {
   try {
     await ensureWhatsAppSchema();
@@ -309,12 +309,14 @@ router.post('/campaigns/create', async (req, res) => {
       variables = [],
       mediaUrl = '',
       mediaType = '',
-      target_mode = 'SPECIFIC',
+      target_mode = 'SPECIFIC', // 'SPECIFIC' (jobs) | 'LEADS' (particular/bunch of leads) | 'MANUAL'
       target_job_ids = [],
+      target_lead_ids = [],
       manual_phones = '',
       pace_delay_seconds = 20,
       batch_size = 10,
-      daily_cap = 50
+      daily_cap = 50,
+      auto_start = false
     } = req.body;
 
     if (!name || !String(name).trim()) {
@@ -348,6 +350,35 @@ router.post('/campaigns/create', async (req, res) => {
             business_name: '',
             category: '',
             city: '',
+            phone
+          });
+        }
+      }
+    } else if (target_mode === 'LEADS') {
+      const leadIds = Array.isArray(target_lead_ids)
+        ? target_lead_ids.map(id => parseInt(id, 10)).filter(n => !isNaN(n))
+        : [];
+      if (leadIds.length === 0) {
+        return res.status(400).json({ error: 'Please select at least one lead.' });
+      }
+
+      const leadsRes = await db.query(`
+        SELECT l.id, l.name, l.category, l.phone, l.mobile, l.whatsapp, l.address, j.location AS job_location
+        FROM leads l
+        JOIN jobs j ON l.job_id = j.id
+        WHERE j.user_id = $1 AND l.id = ANY($2::int[])
+        ORDER BY l.id ASC
+      `, [req.user.id, leadIds]);
+
+      for (const lead of leadsRes.rows) {
+        const phone = normalizePhoneNumber(lead.whatsapp || lead.mobile || lead.phone);
+        if (phone && !seenPhones.has(phone)) {
+          seenPhones.add(phone);
+          recipientsList.push({
+            lead_id: lead.id,
+            business_name: lead.name || '',
+            category: lead.category || '',
+            city: lead.job_location || lead.address || '',
             phone
           });
         }
@@ -393,11 +424,12 @@ router.post('/campaigns/create', async (req, res) => {
     const safeDelay = Math.max(5, Math.min(300, Number(pace_delay_seconds) || 20));
     const safeBatch = Math.max(1, Math.min(50, Number(batch_size) || 10));
     const safeDailyCap = Math.max(5, Math.min(1000, Number(daily_cap) || 50));
+    const initialStatus = auto_start ? 'RUNNING' : 'DRAFT';
 
     const campInsert = await db.query(
       `INSERT INTO whatsapp_campaigns
         (user_id, name, template_name, language, variables_template, media_url, media_type, target_job_ids, is_manual, pace_delay_seconds, batch_size, daily_cap, webhook_url, status, total_leads)
-       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, 'DRAFT', $14)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
        RETURNING *`,
       [
         req.user.id,
@@ -407,12 +439,13 @@ router.post('/campaigns/create', async (req, res) => {
         JSON.stringify(cleanVars),
         mediaUrl && String(mediaUrl).trim() ? String(mediaUrl).trim() : null,
         mediaType && String(mediaType).trim() ? String(mediaType).trim().toLowerCase() : null,
-        target_mode === 'MANUAL' ? null : target_job_ids.join(','),
+        target_mode === 'SPECIFIC' ? target_job_ids.join(',') : null,
         target_mode === 'MANUAL',
         safeDelay,
         safeBatch,
         safeDailyCap,
         webhookUrl,
+        initialStatus,
         recipientsList.length
       ]
     );
