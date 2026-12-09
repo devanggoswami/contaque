@@ -4,7 +4,7 @@ import {
   Mail, Send, Settings, UserPlus, Play, Pause, Trash2, 
   Activity, Download, FileSpreadsheet, FileText, CheckCircle2, 
   Search, Filter, Globe, Phone, Share2, Sparkles, Check, X, RefreshCw,
-  Info, Clock, AlertCircle
+  Info, Clock, AlertCircle, MessageCircle
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
@@ -13,6 +13,7 @@ import { API_URL } from '../config';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import LockedFeatureGate from '../components/LockedFeatureGate';
+import WhatsAppOutreachPanel from '../components/WhatsAppOutreachPanel';
 import './Campaigns.css';
 
 // DD/MM/YYYY hh:mm AM/PM Formatter
@@ -682,7 +683,16 @@ function Campaigns() {
           <span className="tab-text-desktop">Sending Accounts ({accounts.length})</span>
           <span className="tab-text-mobile">Accounts ({accounts.length})</span>
         </button>
+        <button className={`tab-btn ${activeTab === 'WHATSAPP' ? 'active' : ''}`} onClick={() => setActiveTab('WHATSAPP')}>
+          <MessageCircle size={15} />
+          <span className="tab-text-desktop">WhatsApp (Muenza BSP)</span>
+          <span className="tab-text-mobile">WhatsApp</span>
+        </button>
       </div>
+
+      {activeTab === 'WHATSAPP' && (
+        <WhatsAppOutreachPanel jobs={jobs} />
+      )}
 
       {activeTab === 'STUDIO' && (
         <div className="card">

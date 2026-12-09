@@ -12,6 +12,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { API_URL } from '../config';
 import { useAuth } from '../context/AuthContext';
+import SingleWhatsAppModal from '../components/SingleWhatsAppModal';
 import './Database.css';
 
 // Brand Button Colors for PDF (Vibrant, Modern & Recognizable Button Badges)
@@ -195,6 +196,8 @@ function Database() {
   const [modalFilter, setModalFilter] = useState('ALL'); // 'ALL' | 'PHONE' | 'WEBSITE'
   const [copiedId, setCopiedId] = useState(null);
   const [toastMessage, setToastMessage] = useState(null);
+  const [waModalLead, setWaModalLead] = useState(null);
+  const [waLeadStatuses, setWaLeadStatuses] = useState({});
 
   // Bulk Selection State in Records
   const [selectedJobIds, setSelectedJobIds] = useState([]);
@@ -339,6 +342,18 @@ function Database() {
       if (!res.ok) throw new Error("Failed to load leads");
       const data = await res.json();
       setJobLeads(data);
+      // Load Muenza WhatsApp delivery statuses for these leads
+      const ids = Array.isArray(data) ? data.map(l => l.id).filter(Boolean) : [];
+      if (ids.length > 0) {
+        authFetch(`${API_URL}/api/whatsapp/lead-statuses?leadIds=${ids.join(',')}`)
+          .then(r => r.ok ? r.json() : null)
+          .then(sData => {
+            if (sData && sData.statuses) setWaLeadStatuses(sData.statuses);
+          })
+          .catch(() => {});
+      } else {
+        setWaLeadStatuses({});
+      }
     } catch (err) {
       console.error(err);
       showToast("Failed to load leads from database");
@@ -2548,6 +2563,22 @@ function Database() {
                                       Chat
                                     </a>
                                   )}
+                                  <button
+                                    type="button"
+                                    className="wa-bsp-send-pill"
+                                    onClick={() => setWaModalLead(lead)}
+                                    title="Send WhatsApp Template via Muenza BSP"
+                                  >
+                                    <MessageCircle size={11} /> WA API
+                                  </button>
+                                  {lead.id && waLeadStatuses[lead.id] && (
+                                    <span
+                                      className={`wa-lead-delivery-tag status-${String(waLeadStatuses[lead.id].status || '').toLowerCase()}`}
+                                      title={`Template: ${waLeadStatuses[lead.id].template_name || ''}${waLeadStatuses[lead.id].error_msg ? ' | ' + waLeadStatuses[lead.id].error_msg : ''}`}
+                                    >
+                                      {waLeadStatuses[lead.id].status}
+                                    </span>
+                                  )}
                                 </div>
                               ) : <span className="empty-val">-</span>}
                             </td>
@@ -2709,6 +2740,19 @@ function Database() {
                                     Chat
                                   </a>
                                 )}
+                                <button
+                                  type="button"
+                                  className="wa-bsp-send-pill"
+                                  onClick={() => setWaModalLead(lead)}
+                                  title="Send WhatsApp Template via Muenza BSP"
+                                >
+                                  <MessageCircle size={11} /> WA API
+                                </button>
+                                {lead.id && waLeadStatuses[lead.id] && (
+                                  <span className={`wa-lead-delivery-tag status-${String(waLeadStatuses[lead.id].status || '').toLowerCase()}`}>
+                                    {waLeadStatuses[lead.id].status}
+                                  </span>
+                                )}
                               </div>
                             </div>
                           )}
@@ -2804,6 +2848,17 @@ function Database() {
           </div>
         </div>,
         document.body
+      )}
+      {waModalLead && (
+        <SingleWhatsAppModal
+          lead={waModalLead}
+          jobInfo={selectedJob}
+          onClose={() => setWaModalLead(null)}
+          onSent={(leadId, info) => {
+            setWaLeadStatuses(prev => ({ ...prev, [leadId]: info }));
+            showToast('WhatsApp template sent via Muenza BSP!');
+          }}
+        />
       )}
     </div>
   );

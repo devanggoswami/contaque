@@ -75,10 +75,13 @@ const walletRouter = require('./routes/wallet');
 const plansRouter = require('./routes/plans');
 const adminRouter = require('./routes/admin');
 const referralRouter = require('./routes/referral');
+const whatsappRouter = require('./routes/whatsapp');
+const { startWhatsAppQueueWorker } = require('./utils/muenza');
 const { reserveBalance, settleJob, reserveBalanceUSD, settleJobUSD, creditBalance, creditBalanceUSD, autoSettleHeldJobs } = require('./utils/wallet');
 const { getRatePerLead, getRatePerLeadUSD } = require('./utils/pricing');
 
 app.use('/api/campaigns', campaignsRouter);
+app.use('/api/whatsapp', whatsappRouter);
 app.use('/api/inbox', inboxRouter);
 app.use('/api/wallet', walletRouter);
 app.use('/api/plans', plansRouter);
@@ -2212,7 +2215,8 @@ app.get('/api/jobs', requireAuth, async (req, res) => {
     const jobs = await db.query(`
       SELECT j.*, 
              COALESCE(j.requested_count, j.fetched_count) as target_count,
-             (SELECT count(*) FROM leads l WHERE l.job_id = j.id AND emails IS NOT NULL AND emails != '-' AND emails != 'None') as valid_emails_count 
+             (SELECT count(*) FROM leads l WHERE l.job_id = j.id AND emails IS NOT NULL AND emails != '-' AND emails != 'None') as valid_emails_count,
+             (SELECT count(*) FROM leads l WHERE l.job_id = j.id AND ((whatsapp IS NOT NULL AND whatsapp != '' AND whatsapp != '-') OR (mobile IS NOT NULL AND mobile != '' AND mobile != '-') OR (phone IS NOT NULL AND phone != '' AND phone != '-' AND phone != 'None'))) as valid_phones_count 
       FROM jobs j 
       WHERE j.user_id = $1
       ORDER BY j.created_at DESC ${req.query.limit && parseInt(req.query.limit, 10) > 0 ? `LIMIT ${parseInt(req.query.limit, 10)}` : ''}
@@ -2507,6 +2511,7 @@ let server;
 if (require.main === module) {
   server = app.listen(PORT, () => {
     console.log(`Backend server running on http://localhost:${PORT}`);
+    startWhatsAppQueueWorker();
   });
 }
 

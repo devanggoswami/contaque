@@ -2004,4 +2004,52 @@
   }
 }
 
+/* Muenza BSP Single-Lead WhatsApp Button & Delivery Status Tag */
+.wa-bsp-send-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #0f766e;
+  color: #ffffff;
+  border: none;
+  border-radius: 5px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease;
+}
+
+.wa-bsp-send-pill:hover {
+  background: #115e59;
+}
+
+.wa-lead-delivery-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.wa-lead-delivery-tag.status-delivered,
+.wa-lead-delivery-tag.status-read {
+  background: rgba(22, 163, 74, 0.15);
+  color: #15803d;
+}
+
+.wa-lead-delivery-tag.status-sent {
+  background: rgba(37, 99, 235, 0.12);
+  color: #1d4ed8;
+}
+
+.wa-lead-delivery-tag.status-failed {
+  background: rgba(239, 68, 68, 0.14);
+  color: #dc2626;
+}
+
 
