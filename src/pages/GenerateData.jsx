@@ -363,6 +363,13 @@ function GenerateData() {
                 </div>
               </form>
 
+              <div className="ai-billing-warning-banner">
+                <AlertTriangle size={16} className="ai-warning-icon" />
+                <span>
+                  <strong>Billing Notice:</strong> AI automatically selects the best data engine based on your prompt — charges will be applicable according to whichever engine AI selects.
+                </span>
+              </div>
+
               <div className="ai-examples-row">
                 <span className="ai-examples-label">Try asking:</span>
                 {AI_EXAMPLE_PROMPTS.map((ex, idx) => (
