@@ -1089,6 +1089,89 @@ app.post('/api/generate', requireAuth, async (req, res) => {
     (async () => {
       let totalFetched = 0;
 
+      // Resolve Area + City locations (e.g. "palanpur surat" -> "Palanpur, Surat" + viewport locationBias + city guard)
+      // Leaves single cities/countries (e.g. "Dubai", "New York", "India") 100% untouched
+      const resolveTargetLocation = async (rawLoc) => {
+        const cleanLoc = String(rawLoc || '').trim().replace(/\s+/g, ' ');
+        const fallback = {
+          formattedQueryLocation: cleanLoc,
+          locationBias: null,
+          isAreaCity: false,
+          requiredCity: null
+        };
+        if (!cleanLoc || !GOOGLE_API_KEY || !['maps', 'whatsapp', 'dorking'].includes(source)) {
+          return fallback;
+        }
+        try {
+          const geoRes = await axios.post(
+            'https://places.googleapis.com/v1/places:searchText',
+            { textQuery: cleanLoc, pageSize: 1 },
+            {
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Goog-Api-Key': GOOGLE_API_KEY,
+                'X-Goog-FieldMask': 'places.formattedAddress,places.location,places.viewport,places.addressComponents'
+              },
+              timeout: 5000
+            }
+          );
+          const place = geoRes.data?.places?.[0];
+          if (!place) return fallback;
+
+          let locationBias = null;
+          if (place.viewport?.low && place.viewport?.high) {
+            locationBias = { rectangle: place.viewport };
+          } else if (place.location?.latitude !== undefined && place.location?.longitude !== undefined) {
+            locationBias = { circle: { center: place.location, radius: 5000.0 } };
+          }
+
+          const comps = Array.isArray(place.addressComponents) ? place.addressComponents : [];
+          const findComp = (typeList) => comps.find(c => Array.isArray(c.types) && typeList.some(t => c.types.includes(t)));
+          const sublocComp = findComp(['sublocality_level_1', 'sublocality', 'neighborhood']);
+          const cityComp = findComp(['locality', 'administrative_area_level_2']);
+
+          const sublocName = (sublocComp?.longText || '').trim();
+          const cityName = (cityComp?.longText || '').trim();
+          const tokens = cleanLoc.toLowerCase().split(/[\s,]+/).filter(Boolean);
+
+          // Detect Area + City intent: user typed 2+ words AND Google resolved both sublocality and city,
+          // and user's query explicitly mentions that city (e.g. "palanpur surat", "andheri mumbai")
+          if (
+            tokens.length >= 2 &&
+            sublocName &&
+            cityName &&
+            sublocName.toLowerCase() !== cityName.toLowerCase() &&
+            cleanLoc.toLowerCase().includes(cityName.toLowerCase())
+          ) {
+            const formattedQueryLocation = `${sublocName}, ${cityName}`;
+            console.log(`Job ${jobId} [${source}] Resolved Area+City "${cleanLoc}" -> "${formattedQueryLocation}" (City guard: "${cityName}")`);
+            return {
+              formattedQueryLocation,
+              locationBias,
+              isAreaCity: true,
+              requiredCity: cityName.toLowerCase()
+            };
+          }
+
+          return {
+            formattedQueryLocation: cleanLoc,
+            locationBias,
+            isAreaCity: false,
+            requiredCity: null
+          };
+        } catch (geoErr) {
+          console.warn(`Job ${jobId} [${source}] Location resolver fallback for "${cleanLoc}":`, geoErr.message);
+          return fallback;
+        }
+      };
+
+      const locContext = await resolveTargetLocation(location);
+      const effectiveLocation = locContext.formattedQueryLocation;
+      const matchesTargetCity = (addr) => {
+        if (!locContext.requiredCity || !addr) return true;
+        return String(addr).toLowerCase().includes(locContext.requiredCity);
+      };
+
       try {
         if (source === 'maps') {
           // === GOOGLE MAPS FETCH LOGIC WITH BRAND DIVERSIFICATION ===
@@ -1114,16 +1197,24 @@ app.post('/api/generate', requireAuth, async (req, res) => {
             return normalized.split(' ')[0] + (normalized.split(' ')[1] ? ' ' + normalized.split(' ')[1] : '');
           };
 
-          const queryVariants = [
-            `${keyword} in ${location}`,
-            `${keyword} near ${location}`,
-            `best ${keyword} in ${location}`,
-            `${keyword} Central ${location}`,
-            `${keyword} North ${location}`,
-            `${keyword} South ${location}`,
-            `${keyword} West ${location}`,
-            `${keyword} East ${location}`
-          ];
+          const queryVariants = locContext.isAreaCity
+            ? [
+                `${keyword} in ${effectiveLocation}`,
+                `${keyword} ${effectiveLocation}`,
+                `best ${keyword} in ${effectiveLocation}`,
+                `top ${keyword} in ${effectiveLocation}`,
+                `${keyword} near ${effectiveLocation}`
+              ]
+            : [
+                `${keyword} in ${effectiveLocation}`,
+                `${keyword} near ${effectiveLocation}`,
+                `best ${keyword} in ${effectiveLocation}`,
+                `${keyword} Central ${effectiveLocation}`,
+                `${keyword} North ${effectiveLocation}`,
+                `${keyword} South ${effectiveLocation}`,
+                `${keyword} West ${effectiveLocation}`,
+                `${keyword} East ${effectiveLocation}`
+              ];
 
           for (const currentQuery of queryVariants) {
             if (totalFetched >= requestedCount) break;
@@ -1136,6 +1227,9 @@ app.post('/api/generate', requireAuth, async (req, res) => {
                 textQuery: currentQuery,
                 pageSize: 20
               };
+              if (locContext.locationBias) {
+                requestBody.locationBias = locContext.locationBias;
+              }
 
               if (nextPageToken) {
                 requestBody.pageToken = nextPageToken;
@@ -1169,6 +1263,7 @@ app.post('/api/generate', requireAuth, async (req, res) => {
 
                 const name = place.displayName?.text || 'Unknown';
                 const address = place.formattedAddress || '';
+                if (!matchesTargetCity(address)) continue;
                 const phone = place.nationalPhoneNumber || '';
                 const website = place.websiteUri || '';
                 const category = place.primaryType || '';
@@ -1269,9 +1364,12 @@ app.post('/api/generate', requireAuth, async (req, res) => {
 
             try {
               const requestBody = {
-                textQuery: `${keyword} in ${location}`,
+                textQuery: `${keyword} in ${effectiveLocation}`,
                 pageSize: 20
               };
+              if (locContext.locationBias) {
+                requestBody.locationBias = locContext.locationBias;
+              }
               if (nextPageToken) requestBody.pageToken = nextPageToken;
 
               const response = await axios.post(
@@ -1299,6 +1397,7 @@ app.post('/api/generate', requireAuth, async (req, res) => {
             // Filter candidate places with valid websiteUri that haven't been inspected yet
             const candidates = places.filter(p => {
               if (!p.websiteUri) return false;
+              if (!matchesTargetCity(p.formattedAddress)) return false;
               const cleanWeb = p.websiteUri.replace(/^https?:\/\/(www\.)?/i, '').split('/')[0].toLowerCase();
               if (!cleanWeb || seenWebsites.has(cleanWeb)) return false;
               seenWebsites.add(cleanWeb);
@@ -1421,16 +1520,24 @@ app.post('/api/generate', requireAuth, async (req, res) => {
 
           const seenWebsites = new Set();
           const seenSocialLinks = new Set();
-          const queryVariants = [
-            `${keyword} in ${location}`,
-            `${keyword} near ${location}`,
-            `best ${keyword} in ${location}`,
-            `${keyword} Central ${location}`,
-            `${keyword} North ${location}`,
-            `${keyword} South ${location}`,
-            `${keyword} West ${location}`,
-            `${keyword} East ${location}`
-          ];
+          const queryVariants = locContext.isAreaCity
+            ? [
+                `${keyword} in ${effectiveLocation}`,
+                `${keyword} ${effectiveLocation}`,
+                `best ${keyword} in ${effectiveLocation}`,
+                `top ${keyword} in ${effectiveLocation}`,
+                `${keyword} near ${effectiveLocation}`
+              ]
+            : [
+                `${keyword} in ${effectiveLocation}`,
+                `${keyword} near ${effectiveLocation}`,
+                `best ${keyword} in ${effectiveLocation}`,
+                `${keyword} Central ${effectiveLocation}`,
+                `${keyword} North ${effectiveLocation}`,
+                `${keyword} South ${effectiveLocation}`,
+                `${keyword} West ${effectiveLocation}`,
+                `${keyword} East ${effectiveLocation}`
+              ];
 
           for (const currentQuery of queryVariants) {
             if (totalFetched >= requestedCount) break;
@@ -1448,6 +1555,9 @@ app.post('/api/generate', requireAuth, async (req, res) => {
                   textQuery: currentQuery,
                   pageSize: 20
                 };
+                if (locContext.locationBias) {
+                  requestBody.locationBias = locContext.locationBias;
+                }
                 if (nextPageToken) requestBody.pageToken = nextPageToken;
 
                 const response = await axios.post(
@@ -1475,6 +1585,7 @@ app.post('/api/generate', requireAuth, async (req, res) => {
               // Filter places with websiteUri not inspected yet
               const candidates = places.filter(p => {
                 if (!p.websiteUri) return false;
+                if (!matchesTargetCity(p.formattedAddress)) return false;
                 const cleanWeb = p.websiteUri.replace(/^https?:\/\/(www\.)?/i, '').split('/')[0].toLowerCase();
                 if (!cleanWeb || seenWebsites.has(cleanWeb)) return false;
                 seenWebsites.add(cleanWeb);

@@ -381,19 +381,22 @@ function GenerateData() {
               </div>
 
               <div className="form-group flex-1">
-                <label htmlFor="location">Target City / Country</label>
+                <label htmlFor="location">Target Area / City / Country</label>
                 <div className="input-wrapper">
                   <MapPin className="input-icon" size={18} />
                   <input 
                     type="text" 
                     id="location" 
                     className="form-control" 
-                    placeholder="e.g. Dubai, New York, Moscow, Mumbai" 
+                    placeholder="e.g. Palanpur Surat, Andheri Mumbai, Dubai, New York" 
                     value={location}
                     onChange={(e) => setLocation(e.target.value)}
                     required
                   />
                 </div>
+                <span style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '4px', display: 'block' }}>
+                  Tip: For a specific area, add the city name (e.g. <strong>Palanpur Surat</strong>) to avoid same-name areas in other cities.
+                </span>
               </div>
             </div>
 
