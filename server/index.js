@@ -993,6 +993,112 @@ async function fetchYahooLeads(source, location, keyword, targetCount, platform)
   return leads;
 }
 
+// POST /api/ai-parse-query - Natural-language AI Lead Search Parser (Groq LLM)
+app.post('/api/ai-parse-query', requireAuth, async (req, res) => {
+  try {
+    const prompt = String(req.body?.prompt || '').trim();
+    if (!prompt || prompt.length < 3) {
+      return res.status(400).json({ error: 'Please describe the leads you want (e.g. "I want restro data of Andheri Mumbai").' });
+    }
+
+    const groqApiKey = (process.env.GROQ_API_KEY || '').trim();
+    if (!groqApiKey) {
+      return res.status(503).json({ error: 'AI Search is not configured on the server yet (missing GROQ_API_KEY).' });
+    }
+
+    const systemPrompt = `You are the AI Lead Search Planner for Contaqués Intelligence, a B2B lead generation platform.
+Your job is to convert a user's natural language request (English, Hinglish, or shorthand like "restro", "doc", "insta", "wa") into a strict JSON scraping plan.
+
+Available Data Engines ("source"):
+- "maps": Google Business Data — BEST default for local businesses (restaurants, cafes, clinics, salons, hotels, shops, agencies, gyms, real estate, etc.) anywhere in the world.
+- "whatsapp": WhatsApp Radar — choose ONLY when the user explicitly asks for WhatsApp numbers / WhatsApp leads / WA contacts.
+- "dorking": Business Index (Social / Web Platform) — choose ONLY when the user explicitly asks for LinkedIn, Instagram, Facebook, Twitter/X, YouTube, or a specific website/domain. Set "platform" to "linkedin.com", "instagram.com", "facebook.com", "twitter.com", "youtube.com", or the custom domain.
+- "yellowpages": Yellow Pages — choose ONLY when the user explicitly mentions Yellow Pages.
+- "yandex": Yandex — choose ONLY when the user explicitly mentions Yandex OR targets Russia/CIS (e.g. Moscow, St Petersburg, Belarus, Kazakhstan) without specifying another engine.
+
+Rules:
+1. Expand shorthand cleanly: "restro" -> "Restaurants", "doc" -> "Doctors", "cafe" -> "Cafes", "gym" -> "Gyms", "realtor" -> "Real Estate", etc.
+2. Preserve Area + City clearly formatted with a comma when both are given: e.g. "andheri mumbai" -> "Andheri, Mumbai", "palanpur surat" -> "Palanpur, Surat".
+3. Extract requested lead count ("targetCount") as an integer between 10 and 200. If not mentioned, default to 20.
+4. If either business type (keyword) or location is completely missing/unclear, set "error" to a brief helpful question asking for the missing piece.
+5. Return ONLY a valid JSON object with keys:
+{
+  "source": "maps" | "whatsapp" | "dorking" | "yellowpages" | "yandex",
+  "platform": "linkedin.com" | "instagram.com" | "facebook.com" | "twitter.com" | "youtube.com" | null,
+  "keyword": "string",
+  "location": "string",
+  "targetCount": number,
+  "reasoning": "short 1-line summary of why this engine and query were chosen",
+  "error": null | "string"
+}`;
+
+    const groqRes = await axios.post(
+      'https://api.groq.com/openai/v1/chat/completions',
+      {
+        model: 'llama-3.3-70b-versatile',
+        temperature: 0.1,
+        max_tokens: 300,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: prompt }
+        ]
+      },
+      {
+        headers: {
+          'Authorization': `Bearer ${groqApiKey}`,
+          'Content-Type': 'application/json'
+        },
+        timeout: 15000
+      }
+    );
+
+    const rawContent = groqRes.data?.choices?.[0]?.message?.content || '{}';
+    let parsed;
+    try {
+      parsed = JSON.parse(rawContent);
+    } catch (_) {
+      return res.status(502).json({ error: 'AI returned an unreadable response. Please try rephrasing your prompt.' });
+    }
+
+    if (parsed.error) {
+      return res.status(400).json({ error: parsed.error });
+    }
+
+    const validSources = ['maps', 'dorking', 'yellowpages', 'yandex', 'whatsapp'];
+    const source = validSources.includes(parsed.source) ? parsed.source : 'maps';
+    const keyword = String(parsed.keyword || '').trim();
+    const location = String(parsed.location || '').trim();
+    const targetCount = Math.max(10, Math.min(200, parseInt(parsed.targetCount, 10) || 20));
+    const platform = source === 'dorking'
+      ? (String(parsed.platform || 'linkedin.com').trim().replace(/^https?:\/\//i, '').replace(/^www\./i, ''))
+      : null;
+
+    if (!keyword || !location) {
+      return res.status(400).json({
+        error: 'Please mention both what business type and which city/area you want (e.g. "I want restro data of Andheri Mumbai").'
+      });
+    }
+
+    return res.json({
+      success: true,
+      plan: {
+        source,
+        platform,
+        keyword,
+        location,
+        targetCount,
+        reasoning: parsed.reasoning || `Auto-selected ${source} for "${keyword}" in "${location}"`
+      }
+    });
+  } catch (err) {
+    console.error('[POST /api/ai-parse-query error]:', err.response?.data || err.message);
+    return res.status(500).json({
+      error: err.response?.data?.error?.message || 'AI query parsing failed. Please try again.'
+    });
+  }
+});
+
 // POST /api/generate - Start a scraping job (Strict Authentication Required)
 app.post('/api/generate', requireAuth, async (req, res) => {
   const { source, location, keyword, targetCount, platform } = req.body;

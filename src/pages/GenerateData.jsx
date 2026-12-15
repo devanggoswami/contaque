@@ -54,6 +54,19 @@ function GenerateData() {
   const [successToast, setSuccessToast] = useState(null);
   const [justDispatched, setJustDispatched] = useState(false);
 
+  // AI Mode State
+  const [aiMode, setAiMode] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiPlan, setAiPlan] = useState(null);
+
+  const AI_EXAMPLE_PROMPTS = [
+    'I want restro data of Andheri Mumbai',
+    '50 cafes in Palanpur Surat with WhatsApp',
+    'LinkedIn software companies in Bangalore',
+    'Instagram salons in Dubai'
+  ];
+
   // Dynamic cost calculation
   const defaultRate = isUSD 
     ? (source === 'yellowpages' ? 0.005 : source === 'yandex' ? 0.014 : 0.010) 
@@ -187,6 +200,71 @@ function GenerateData() {
     }
   };
 
+  const handleAiSearch = async (e) => {
+    if (e && e.preventDefault) e.preventDefault();
+    if (!aiPrompt.trim()) {
+      setError('Please describe the leads you want (e.g. "I want restro data of Andheri Mumbai").');
+      return;
+    }
+
+    setError(null);
+    setAiPlan(null);
+    setAiLoading(true);
+
+    try {
+      // 1. Parse natural language prompt using Groq AI
+      const parseRes = await authFetch(`${API_URL}/api/ai-parse-query`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: aiPrompt.trim() })
+      });
+      const parseData = await parseRes.json();
+      if (!parseRes.ok || !parseData.plan) {
+        throw new Error(parseData.error || 'AI could not understand your request. Please include business type and city.');
+      }
+
+      const plan = parseData.plan;
+      setAiPlan(plan);
+
+      // 2. Dispatch scraping job automatically with AI-selected engine & parameters
+      const genRes = await authFetch(`${API_URL}/api/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          source: plan.source,
+          location: plan.location,
+          keyword: plan.keyword,
+          targetCount: plan.targetCount,
+          platform: plan.source === 'dorking' ? (plan.platform || 'linkedin.com') : undefined
+        })
+      });
+      const genData = await genRes.json();
+
+      if (genRes.status === 402) {
+        setError(genData.error || 'Insufficient wallet balance to launch job.');
+        setShowRechargeModal(true);
+        setAiLoading(false);
+        return;
+      }
+
+      if (!genRes.ok) {
+        throw new Error(genData.error || 'Failed to launch AI scraping job');
+      }
+
+      refreshWallet();
+      setAiLoading(false);
+      setSuccessToast({
+        jobId: genData.jobId,
+        keyword: plan.keyword,
+        location: plan.location,
+        count: plan.targetCount
+      });
+    } catch (err) {
+      setError(err.message || 'AI Search failed. Please try again.');
+      setAiLoading(false);
+    }
+  };
+
   const getSourceDisplayName = (src) => {
     switch (src) {
       case 'maps': return 'Google Business Data';
@@ -217,16 +295,117 @@ function GenerateData() {
       <div className="generate-layout">
         {/* Left Form Card */}
         <div className="generate-card">
-          <div className="generate-header">
-            <div className="header-icon-glow">
-              <Sparkles size={22} />
+          <div className="generate-header generate-header-with-toggle">
+            <div className="generate-header-left">
+              <div className="header-icon-glow">
+                <Sparkles size={22} />
+              </div>
+              <div>
+                <h1>Generate Leads</h1>
+                <p>
+                  {aiMode
+                    ? 'Just type what leads you want — AI auto-selects the best engine & extracts verified data'
+                    : 'Deploy intelligent localized scrapers across multiple verified web engines'}
+                </p>
+              </div>
             </div>
-            <div>
-              <h1>Generate Leads</h1>
-              <p>Deploy intelligent localized scrapers across multiple verified web engines</p>
+
+            {/* Top AI / Manual Mode Toggle */}
+            <div className="ai-mode-toggle-group" role="tablist" aria-label="Search Mode">
+              <button
+                type="button"
+                className={`ai-mode-toggle-btn ${!aiMode ? 'active' : ''}`}
+                onClick={() => { setAiMode(false); setError(null); }}
+              >
+                Manual
+              </button>
+              <button
+                type="button"
+                className={`ai-mode-toggle-btn ai-btn ${aiMode ? 'active' : ''}`}
+                onClick={() => { setAiMode(true); setError(null); }}
+              >
+                <Sparkles size={14} /> AI Search
+              </button>
             </div>
           </div>
 
+          {aiMode ? (
+            <div className="ai-search-stage animate-slide-up">
+              <form className="ai-search-form" onSubmit={handleAiSearch}>
+                <div className="ai-search-bar-shell">
+                  <Sparkles size={20} className="ai-search-bar-icon" />
+                  <input
+                    type="text"
+                    className="ai-search-input"
+                    value={aiPrompt}
+                    onChange={(e) => setAiPrompt(e.target.value)}
+                    placeholder="e.g. I want restro data of Andheri Mumbai, or 50 cafes in Palanpur Surat with WhatsApp..."
+                    disabled={aiLoading}
+                    autoFocus
+                  />
+                  <button
+                    type="submit"
+                    className="ai-search-submit-btn"
+                    disabled={aiLoading || !aiPrompt.trim()}
+                  >
+                    {aiLoading ? (
+                      <>
+                        <RefreshCw size={16} className="spin" />
+                        <span>AI Launching...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Zap size={16} />
+                        <span>Generate</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+
+              <div className="ai-examples-row">
+                <span className="ai-examples-label">Try asking:</span>
+                {AI_EXAMPLE_PROMPTS.map((ex, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    className="ai-example-chip"
+                    onClick={() => setAiPrompt(ex)}
+                    disabled={aiLoading}
+                  >
+                    &ldquo;{ex}&rdquo;
+                  </button>
+                ))}
+              </div>
+
+              {aiPlan && (
+                <div className="ai-plan-preview-card animate-slide-up">
+                  <div className="ai-plan-header">
+                    <Sparkles size={15} />
+                    <span>AI Selected Plan</span>
+                  </div>
+                  <div className="ai-plan-pills">
+                    <span className="ai-plan-pill">
+                      Engine: <strong>{getSourceDisplayName(aiPlan.source)}{aiPlan.platform ? ` (${aiPlan.platform})` : ''}</strong>
+                    </span>
+                    <span className="ai-plan-pill">
+                      Keyword: <strong>{aiPlan.keyword}</strong>
+                    </span>
+                    <span className="ai-plan-pill">
+                      Location: <strong>{aiPlan.location}</strong>
+                    </span>
+                    <span className="ai-plan-pill">
+                      Leads: <strong>{aiPlan.targetCount}</strong>
+                    </span>
+                  </div>
+                  {aiPlan.reasoning && (
+                    <p className="ai-plan-reasoning">{aiPlan.reasoning}</p>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
           {/* Quick Presets Carousel / Chips */}
           <div className="presets-section">
             <div className="presets-label">
@@ -518,6 +697,8 @@ function GenerateData() {
               </button>
             )}
           </form>
+            </>
+          )}
 
           {error && (
             <div className="error-message-card animate-slide-up">

@@ -746,3 +746,211 @@
 .toast-close-btn:hover {
   color: var(--text-main, #172033);
 }
+
+/* ==========================================================================
+   AI SEARCH MODE TOGGLE & CLEAN AI SEARCH BAR
+   ========================================================================== */
+.generate-header-with-toggle {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.generate-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ai-mode-toggle-group {
+  display: inline-flex;
+  align-items: center;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 3px;
+  gap: 3px;
+}
+
+.ai-mode-toggle-btn {
+  border: none;
+  background: transparent;
+  color: #475569;
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 6px 14px;
+  border-radius: 7px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: all 0.18s ease;
+}
+
+.ai-mode-toggle-btn.active {
+  background: #ffffff;
+  color: #10367d;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+
+.ai-mode-toggle-btn.ai-btn.active {
+  background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
+}
+
+.ai-search-stage {
+  padding: 26px 8px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ai-search-bar-shell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #ffffff;
+  border: 2px solid #cbd5e1;
+  border-radius: 14px;
+  padding: 8px 8px 8px 16px;
+  box-shadow: 0 6px 24px rgba(37, 99, 235, 0.08);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.ai-search-bar-shell:focus-within {
+  border-color: #2563eb;
+  box-shadow: 0 8px 28px rgba(37, 99, 235, 0.16);
+}
+
+.ai-search-bar-icon {
+  color: #2563eb;
+  flex-shrink: 0;
+}
+
+.ai-search-input {
+  flex: 1;
+  border: none;
+  outline: none;
+  font-size: 15px;
+  color: #0f172a;
+  background: transparent;
+  min-width: 0;
+  padding: 6px 0;
+}
+
+.ai-search-input::placeholder {
+  color: #94a3b8;
+}
+
+.ai-search-submit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
+  color: #ffffff;
+  border: none;
+  border-radius: 10px;
+  padding: 11px 20px;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.ai-search-submit-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
+}
+
+.ai-search-submit-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ai-examples-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ai-examples-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #64748b;
+}
+
+.ai-example-chip {
+  background: #f8fafc;
+  border: 1px solid #dbe4ef;
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12px;
+  color: #334155;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.ai-example-chip:hover:not(:disabled) {
+  border-color: #2563eb;
+  color: #1d4ed8;
+  background: #eff6ff;
+}
+
+.ai-plan-preview-card {
+  background: #f0f6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+
+.ai-plan-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #1d4ed8;
+  margin-bottom: 8px;
+}
+
+.ai-plan-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ai-plan-pill {
+  background: #ffffff;
+  border: 1px solid #dbeafe;
+  border-radius: 7px;
+  padding: 4px 10px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.ai-plan-pill strong {
+  color: #0f172a;
+}
+
+.ai-plan-reasoning {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #475569;
+}
+
+@media (max-width: 640px) {
+  .ai-search-bar-shell {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 10px;
+  }
+  .ai-search-bar-icon {
+    display: none;
+  }
+  .ai-search-submit-btn {
+    justify-content: center;
+    width: 100%;
+  }
+}
