@@ -1032,26 +1032,47 @@ Rules:
   "error": null | "string"
 }`;
 
-    const groqRes = await axios.post(
-      'https://api.groq.com/openai/v1/chat/completions',
-      {
-        model: 'llama-3.3-70b-versatile',
-        temperature: 0.1,
-        max_tokens: 300,
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: prompt }
-        ]
-      },
-      {
-        headers: {
-          'Authorization': `Bearer ${groqApiKey}`,
-          'Content-Type': 'application/json'
-        },
-        timeout: 15000
+    const candidateModels = [
+      (process.env.GROQ_MODEL || '').trim(),
+      'openai/gpt-oss-20b',
+      'openai/gpt-oss-120b',
+      'qwen/qwen3.8-27b'
+    ].filter(Boolean);
+
+    let groqRes = null;
+    let lastGroqErr = null;
+    for (const modelId of candidateModels) {
+      try {
+        groqRes = await axios.post(
+          'https://api.groq.com/openai/v1/chat/completions',
+          {
+            model: modelId,
+            temperature: 0.1,
+            max_tokens: 400,
+            response_format: { type: 'json_object' },
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: prompt }
+            ]
+          },
+          {
+            headers: {
+              'Authorization': `Bearer ${groqApiKey}`,
+              'Content-Type': 'application/json'
+            },
+            timeout: 15000
+          }
+        );
+        break;
+      } catch (mErr) {
+        lastGroqErr = mErr;
+        console.warn(`[AI Parse] Model "${modelId}" failed:`, mErr.response?.data?.error?.message || mErr.message);
       }
-    );
+    }
+
+    if (!groqRes) {
+      throw lastGroqErr || new Error('All configured Groq AI models failed.');
+    }
 
     const rawContent = groqRes.data?.choices?.[0]?.message?.content || '{}';
     let parsed;
