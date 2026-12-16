@@ -1019,15 +1019,17 @@ Available Data Engines ("source"):
 Rules:
 1. Expand shorthand cleanly: "restro" -> "Restaurants", "doc" -> "Doctors", "cafe" -> "Cafes", "gym" -> "Gyms", "realtor" -> "Real Estate", etc.
 2. Preserve Area + City clearly formatted with a comma when both are given: e.g. "andheri mumbai" -> "Andheri, Mumbai", "palanpur surat" -> "Palanpur, Surat".
-3. Extract requested lead count ("targetCount") as an integer between 10 and 500 ONLY if the user explicitly states a number in their prompt; otherwise set "targetCount" to null.
-4. If either business type (keyword) or location is completely missing/unclear, set "error" to a brief helpful question asking for the missing piece.
-5. Return ONLY a valid JSON object with keys:
+3. MULTI-AREA SUPPORT: If the user mentions MULTIPLE areas/localities/cities (e.g. "Vesu, Adajan, Pal, Piplod, Athwa in Surat" or "Andheri and Bandra Mumbai"), return ALL of them as an array in "locations" (up to 10 items), each formatted with its city name (e.g. ["Vesu, Surat", "Adajan, Surat", "Pal, Surat", "Piplod, Surat", "Athwa, Surat"]). If only 1 location is mentioned, set "locations" to [location].
+4. Extract requested lead count ("targetCount") as an integer between 10 and 1000 ONLY if the user explicitly states a number in their prompt; otherwise set "targetCount" to null.
+5. If either business type (keyword) or location is completely missing/unclear, set "error" to a brief helpful question asking for the missing piece.
+6. Return ONLY a valid JSON object with keys:
 {
   "source": "maps" | "whatsapp" | "dorking" | "yellowpages" | "yandex",
   "platform": "linkedin.com" | "instagram.com" | "facebook.com" | "twitter.com" | "youtube.com" | null,
   "keyword": "string",
   "location": "string",
-  "targetCount": number,
+  "locations": ["string"],
+  "targetCount": number | null,
   "reasoning": "short 1-line summary of why this engine and query were chosen",
   "error": null | "string"
 }`;
@@ -1048,7 +1050,7 @@ Rules:
           {
             model: modelId,
             temperature: 0.1,
-            max_tokens: 400,
+            max_tokens: 500,
             response_format: { type: 'json_object' },
             messages: [
               { role: 'system', content: systemPrompt },
@@ -1089,20 +1091,34 @@ Rules:
     const validSources = ['maps', 'dorking', 'yellowpages', 'yandex', 'whatsapp'];
     const source = validSources.includes(parsed.source) ? parsed.source : 'maps';
     const keyword = String(parsed.keyword || '').trim();
-    const location = String(parsed.location || '').trim();
+
+    // Parse single or multi-area locations (max 10 areas)
+    let locations = [];
+    if (Array.isArray(parsed.locations) && parsed.locations.length > 0) {
+      locations = Array.from(new Set(
+        parsed.locations.map(l => String(l || '').trim()).filter(Boolean)
+      )).slice(0, 10);
+    }
+    const primaryLocation = String(parsed.location || locations[0] || '').trim();
+    if (locations.length === 0 && primaryLocation) {
+      locations = [primaryLocation];
+    }
+
     const preferredCount = parseInt(req.body?.preferredCount, 10);
     const aiExplicitCount = parsed.targetCount != null ? parseInt(parsed.targetCount, 10) : NaN;
     const chosenCount = !isNaN(aiExplicitCount) && aiExplicitCount >= 10
       ? aiExplicitCount
       : (!isNaN(preferredCount) && preferredCount >= 10 ? preferredCount : 60);
-    const targetCount = Math.max(10, Math.min(500, chosenCount));
+    const targetCount = Math.max(10, Math.min(1000, chosenCount));
     const batchSize = 60;
+    const isMultiArea = locations.length > 1;
+    const perAreaTarget = Math.max(10, Math.ceil(targetCount / Math.max(1, locations.length)));
     const estimatedBatches = Math.ceil(targetCount / batchSize);
     const platform = source === 'dorking'
       ? (String(parsed.platform || 'linkedin.com').trim().replace(/^https?:\/\//i, '').replace(/^www\./i, ''))
       : null;
 
-    if (!keyword || !location) {
+    if (!keyword || locations.length === 0) {
       return res.status(400).json({
         error: 'Please mention both what business type and which city/area you want (e.g. "I want restro data of Andheri Mumbai").'
       });
@@ -1114,11 +1130,14 @@ Rules:
         source,
         platform,
         keyword,
-        location,
+        location: locations[0],
+        locations,
+        isMultiArea,
+        perAreaTarget,
         targetCount,
         batchSize,
         estimatedBatches,
-        reasoning: parsed.reasoning || `Auto-selected ${source} for "${keyword}" in "${location}"`
+        reasoning: parsed.reasoning || `Auto-selected ${source} for "${keyword}" in ${locations.length > 1 ? `${locations.length} areas` : `"${locations[0]}"`}`
       }
     });
   } catch (err) {
@@ -1126,6 +1145,158 @@ Rules:
     return res.status(500).json({
       error: err.response?.data?.error?.message || 'AI query parsing failed. Please try again.'
     });
+  }
+});
+
+// POST /api/ai-generate-multi - Sequential Multi-Area AI Pipeline (Isolated from /api/generate)
+// Runs 1 area at a time: reserves only that area's batch, settles & refunds unused leads immediately,
+// carries forward unfulfilled count to remaining areas, and stops cleanly if wallet runs low.
+app.post('/api/ai-generate-multi', requireAuth, async (req, res) => {
+  try {
+    const { source, locations, keyword, targetCount, platform } = req.body;
+    const validSources = ['maps', 'dorking', 'yellowpages', 'yandex', 'whatsapp'];
+    if (!validSources.includes(source)) {
+      return res.status(400).json({ error: 'Unsupported source.' });
+    }
+    const cleanKeyword = String(keyword || '').trim();
+    const cleanLocations = Array.isArray(locations)
+      ? Array.from(new Set(locations.map(l => String(l || '').trim()).filter(Boolean))).slice(0, 10)
+      : [];
+
+    if (!cleanKeyword || cleanLocations.length < 2) {
+      return res.status(400).json({ error: 'Multi-area pipeline requires a keyword and at least 2 locations.' });
+    }
+
+    const totalTarget = Math.max(20, Math.min(1000, parseInt(targetCount, 10) || 200));
+    const firstAreaTarget = Math.max(10, Math.ceil(totalTarget / cleanLocations.length));
+    const authHeader = req.headers.authorization || '';
+    const internalBaseUrl = `http://127.0.0.1:${PORT}`;
+
+    // 1. Immediately dispatch Area #1 synchronously so any 402 (insufficient balance) is returned right away
+    let firstJobRes;
+    try {
+      firstJobRes = await axios.post(
+        `${internalBaseUrl}/api/generate`,
+        {
+          source,
+          location: cleanLocations[0],
+          keyword: cleanKeyword,
+          targetCount: firstAreaTarget,
+          platform: source === 'dorking' ? (platform || 'linkedin.com') : undefined
+        },
+        {
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': authHeader
+          },
+          timeout: 15000
+        }
+      );
+    } catch (firstErr) {
+      const status = firstErr.response?.status || 500;
+      const errData = firstErr.response?.data || { error: firstErr.message || 'Failed to launch first area job' };
+      return res.status(status).json(errData);
+    }
+
+    const firstJobId = firstJobRes.data?.jobId;
+    console.log(`[AI Multi-Area] Started pipeline for user ${req.user.id}: ${cleanLocations.length} areas, totalTarget=${totalTarget}. Area 1 (${cleanLocations[0]}) -> Job #${firstJobId}`);
+
+    // Respond immediately to frontend so user can track live in Database
+    res.json({
+      success: true,
+      message: `Multi-area AI pipeline started across ${cleanLocations.length} areas`,
+      firstJobId,
+      totalAreas: cleanLocations.length,
+      locations: cleanLocations,
+      targetCount: totalTarget,
+      remainingBalance: firstJobRes.data?.remainingBalance
+    });
+
+    // Helper: poll PostgreSQL until a job finishes (COMPLETED or FAILED) with max 6 min safety timeout
+    const waitForJobFinish = async (jId) => {
+      const maxWaitMs = 6 * 60 * 1000;
+      const startedAt = Date.now();
+      while (Date.now() - startedAt < maxWaitMs) {
+        await new Promise(r => setTimeout(r, 4000));
+        try {
+          const check = await db.query('SELECT status, fetched_count FROM jobs WHERE id = $1', [jId]);
+          if (check.rows.length === 0) return { status: 'MISSING', fetchedCount: 0 };
+          const row = check.rows[0];
+          if (row.status === 'COMPLETED' || row.status === 'FAILED') {
+            return { status: row.status, fetchedCount: parseInt(row.fetched_count, 10) || 0 };
+          }
+        } catch (e) {
+          console.error(`[AI Multi-Area] Poll error for Job #${jId}:`, e.message);
+        }
+      }
+      return { status: 'TIMEOUT', fetchedCount: 0 };
+    };
+
+    // 2. Run remaining areas strictly sequentially in background
+    (async () => {
+      try {
+        let remainingTotal = totalTarget;
+        const firstOutcome = await waitForJobFinish(firstJobId);
+        remainingTotal = Math.max(0, remainingTotal - firstOutcome.fetchedCount);
+        console.log(`[AI Multi-Area] Area 1 (${cleanLocations[0]}) finished: ${firstOutcome.fetchedCount} leads (${firstOutcome.status}). Remaining target: ${remainingTotal}`);
+
+        for (let i = 1; i < cleanLocations.length; i++) {
+          if (remainingTotal <= 0) {
+            console.log(`[AI Multi-Area] Target ${totalTarget} reached! Skipping remaining areas.`);
+            break;
+          }
+
+          const areaLoc = cleanLocations[i];
+          const areasLeft = cleanLocations.length - i;
+          // Carry forward unfulfilled leads smoothly across remaining areas
+          let areaTarget = Math.min(remainingTotal, Math.max(10, Math.ceil(remainingTotal / areasLeft)));
+
+          let jobId = null;
+          try {
+            const genRes = await axios.post(
+              `${internalBaseUrl}/api/generate`,
+              {
+                source,
+                location: areaLoc,
+                keyword: cleanKeyword,
+                targetCount: areaTarget,
+                platform: source === 'dorking' ? (platform || 'linkedin.com') : undefined
+              },
+              {
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Authorization': authHeader
+                },
+                timeout: 15000
+              }
+            );
+            jobId = genRes.data?.jobId;
+          } catch (genErr) {
+            if (genErr.response?.status === 402) {
+              console.warn(`[AI Multi-Area] Wallet exhausted before Area ${i + 1} (${areaLoc}). Stopping pipeline cleanly (previous areas saved).`);
+              break;
+            }
+            console.error(`[AI Multi-Area] Failed to start Area ${i + 1} (${areaLoc}):`, genErr.response?.data || genErr.message);
+            continue;
+          }
+
+          if (jobId) {
+            console.log(`[AI Multi-Area] Area ${i + 1}/${cleanLocations.length} (${areaLoc}) -> Job #${jobId} (target: ${areaTarget})`);
+            const outcome = await waitForJobFinish(jobId);
+            remainingTotal = Math.max(0, remainingTotal - outcome.fetchedCount);
+            console.log(`[AI Multi-Area] Area ${i + 1} (${areaLoc}) finished: ${outcome.fetchedCount} leads. Remaining target: ${remainingTotal}`);
+          }
+        }
+        console.log(`[AI Multi-Area] Pipeline complete for user ${req.user.id}.`);
+      } catch (bgErr) {
+        console.error('[AI Multi-Area] Background pipeline error:', bgErr.message);
+      }
+    })();
+  } catch (err) {
+    console.error('[POST /api/ai-generate-multi error]:', err.message);
+    if (!res.headersSent) {
+      return res.status(500).json({ error: 'Failed to start multi-area AI pipeline.' });
+    }
   }
 });
 

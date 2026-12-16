@@ -63,9 +63,9 @@ function GenerateData() {
 
   const AI_EXAMPLE_PROMPTS = [
     'I want restro data of Andheri Mumbai',
+    'Cafes in Vesu, Adajan, Pal, Piplod, Athwa Surat 1000 leads',
     '50 cafes in Palanpur Surat with WhatsApp',
-    'LinkedIn software companies in Bangalore',
-    'Instagram salons in Dubai'
+    'LinkedIn software companies in Bangalore'
   ];
 
   // Dynamic cost calculation
@@ -214,7 +214,7 @@ function GenerateData() {
 
     try {
       // 1. Parse natural language prompt using Groq AI
-      const safePreferredCount = Math.max(10, Math.min(500, parseInt(aiTargetCount, 10) || 60));
+      const safePreferredCount = Math.max(10, Math.min(1000, parseInt(aiTargetCount, 10) || 60));
       const parseRes = await authFetch(`${API_URL}/api/ai-parse-query`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -231,17 +231,29 @@ function GenerateData() {
       const plan = parseData.plan;
       setAiPlan(plan);
 
-      // 2. Dispatch scraping job automatically with AI-selected engine & parameters
-      const genRes = await authFetch(`${API_URL}/api/generate`, {
+      // 2. Dispatch either Multi-Area Sequential Pipeline OR Single-Area /api/generate
+      const isMulti = Array.isArray(plan.locations) && plan.locations.length > 1;
+      const endpoint = isMulti ? `${API_URL}/api/ai-generate-multi` : `${API_URL}/api/generate`;
+      const payload = isMulti
+        ? {
+            source: plan.source,
+            locations: plan.locations,
+            keyword: plan.keyword,
+            targetCount: plan.targetCount,
+            platform: plan.source === 'dorking' ? (plan.platform || 'linkedin.com') : undefined
+          }
+        : {
+            source: plan.source,
+            location: plan.location,
+            keyword: plan.keyword,
+            targetCount: plan.targetCount,
+            platform: plan.source === 'dorking' ? (plan.platform || 'linkedin.com') : undefined
+          };
+
+      const genRes = await authFetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          source: plan.source,
-          location: plan.location,
-          keyword: plan.keyword,
-          targetCount: plan.targetCount,
-          platform: plan.source === 'dorking' ? (plan.platform || 'linkedin.com') : undefined
-        })
+        body: JSON.stringify(payload)
       });
       const genData = await genRes.json();
 
@@ -259,9 +271,9 @@ function GenerateData() {
       refreshWallet();
       setAiLoading(false);
       setSuccessToast({
-        jobId: genData.jobId,
+        jobId: genData.jobId || genData.firstJobId,
         keyword: plan.keyword,
-        location: plan.location,
+        location: isMulti ? `${plan.locations.length} areas (${plan.locations.join(', ')})` : plan.location,
         count: plan.targetCount
       });
     } catch (err) {
@@ -353,7 +365,7 @@ function GenerateData() {
                     <input
                       type="number"
                       min="10"
-                      max="500"
+                      max="1000"
                       step="10"
                       className="ai-count-inline-input"
                       value={aiTargetCount}
@@ -383,7 +395,7 @@ function GenerateData() {
                 {/* Quick Target Count Pills + Auto-Batch Info */}
                 <div className="ai-count-presets-row">
                   <span className="ai-examples-label">Target Leads:</span>
-                  {[20, 60, 120, 200, 300].map((cnt) => (
+                  {[20, 60, 120, 200, 500, 1000].map((cnt) => (
                     <button
                       key={cnt}
                       type="button"
@@ -436,7 +448,12 @@ function GenerateData() {
                       Keyword: <strong>{aiPlan.keyword}</strong>
                     </span>
                     <span className="ai-plan-pill">
-                      Location: <strong>{aiPlan.location}</strong>
+                      {aiPlan.locations && aiPlan.locations.length > 1 ? `Areas (${aiPlan.locations.length}): ` : 'Location: '}
+                      <strong>
+                        {aiPlan.locations && aiPlan.locations.length > 1
+                          ? aiPlan.locations.join(' · ')
+                          : aiPlan.location}
+                      </strong>
                     </span>
                     <span className="ai-plan-pill">
                       Leads: <strong>{aiPlan.targetCount}</strong>
