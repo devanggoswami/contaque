@@ -1019,7 +1019,7 @@ Available Data Engines ("source"):
 Rules:
 1. Expand shorthand cleanly: "restro" -> "Restaurants", "doc" -> "Doctors", "cafe" -> "Cafes", "gym" -> "Gyms", "realtor" -> "Real Estate", etc.
 2. Preserve Area + City clearly formatted with a comma when both are given: e.g. "andheri mumbai" -> "Andheri, Mumbai", "palanpur surat" -> "Palanpur, Surat".
-3. Extract requested lead count ("targetCount") as an integer between 10 and 200. If not mentioned, default to 20.
+3. Extract requested lead count ("targetCount") as an integer between 10 and 500 ONLY if the user explicitly states a number in their prompt; otherwise set "targetCount" to null.
 4. If either business type (keyword) or location is completely missing/unclear, set "error" to a brief helpful question asking for the missing piece.
 5. Return ONLY a valid JSON object with keys:
 {
@@ -1090,7 +1090,14 @@ Rules:
     const source = validSources.includes(parsed.source) ? parsed.source : 'maps';
     const keyword = String(parsed.keyword || '').trim();
     const location = String(parsed.location || '').trim();
-    const targetCount = Math.max(10, Math.min(200, parseInt(parsed.targetCount, 10) || 20));
+    const preferredCount = parseInt(req.body?.preferredCount, 10);
+    const aiExplicitCount = parsed.targetCount != null ? parseInt(parsed.targetCount, 10) : NaN;
+    const chosenCount = !isNaN(aiExplicitCount) && aiExplicitCount >= 10
+      ? aiExplicitCount
+      : (!isNaN(preferredCount) && preferredCount >= 10 ? preferredCount : 60);
+    const targetCount = Math.max(10, Math.min(500, chosenCount));
+    const batchSize = 60;
+    const estimatedBatches = Math.ceil(targetCount / batchSize);
     const platform = source === 'dorking'
       ? (String(parsed.platform || 'linkedin.com').trim().replace(/^https?:\/\//i, '').replace(/^www\./i, ''))
       : null;
@@ -1109,6 +1116,8 @@ Rules:
         keyword,
         location,
         targetCount,
+        batchSize,
+        estimatedBatches,
         reasoning: parsed.reasoning || `Auto-selected ${source} for "${keyword}" in "${location}"`
       }
     });
@@ -1324,7 +1333,7 @@ app.post('/api/generate', requireAuth, async (req, res) => {
             return normalized.split(' ')[0] + (normalized.split(' ')[1] ? ' ' + normalized.split(' ')[1] : '');
           };
 
-          const queryVariants = locContext.isAreaCity
+          const baseQueryVariants = locContext.isAreaCity
             ? [
                 `${keyword} in ${effectiveLocation}`,
                 `${keyword} ${effectiveLocation}`,
@@ -1343,8 +1352,28 @@ app.post('/api/generate', requireAuth, async (req, res) => {
                 `${keyword} East ${effectiveLocation}`
               ];
 
+          // When requesting > 60 leads (60-lead auto-batch waves), add rich high-yield modifiers
+          const extraWaveVariants = requestedCount > 60
+            ? [
+                `popular ${keyword} in ${effectiveLocation}`,
+                `famous ${keyword} in ${effectiveLocation}`,
+                `top rated ${keyword} in ${effectiveLocation}`,
+                `local ${keyword} in ${effectiveLocation}`,
+                `new ${keyword} in ${effectiveLocation}`,
+                `leading ${keyword} in ${effectiveLocation}`,
+                `recommended ${keyword} in ${effectiveLocation}`,
+                `affordable ${keyword} in ${effectiveLocation}`,
+                `premium ${keyword} in ${effectiveLocation}`,
+                `${keyword} services in ${effectiveLocation}`
+              ]
+            : [];
+
+          const queryVariants = [...baseQueryVariants, ...extraWaveVariants];
+          let consecutiveEmptyVariants = 0;
+
           for (const currentQuery of queryVariants) {
             if (totalFetched >= requestedCount) break;
+            const fetchedBeforeVariant = totalFetched;
             let nextPageToken = null;
             let pageIteration = 0;
 
@@ -1437,11 +1466,25 @@ app.post('/api/generate', requireAuth, async (req, res) => {
                 }
               }
 
+              // Update live progress in DB so 60-lead waves reflect in real time
+              await db.query(`UPDATE jobs SET fetched_count = $1 WHERE id = $2`, [totalFetched, jobId]).catch(() => {});
+
               // Small delay to respect rate limits
               await new Promise(resolve => setTimeout(resolve, 600));
 
               if (!nextPageToken || totalFetched >= requestedCount) break;
             } // end while pageIteration
+
+            // Smart exhaustion guard: stop early if 3 consecutive variants find 0 new unique leads
+            if (totalFetched === fetchedBeforeVariant) {
+              consecutiveEmptyVariants++;
+              if (totalFetched > 0 && consecutiveEmptyVariants >= 3) {
+                console.log(`Job ${jobId} [maps] Exhausted unique results at ${totalFetched}/${requestedCount}. Stopping waves early.`);
+                break;
+              }
+            } else {
+              consecutiveEmptyVariants = 0;
+            }
           } // end for queryVariants
 
           // If still under requested count and secondary branches exist, backfill from secondary queue

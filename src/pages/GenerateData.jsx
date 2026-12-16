@@ -54,9 +54,10 @@ function GenerateData() {
   const [successToast, setSuccessToast] = useState(null);
   const [justDispatched, setJustDispatched] = useState(false);
 
-  // AI Mode State
-  const [aiMode, setAiMode] = useState(false);
+  // AI Mode State (AI Search is default first!)
+  const [aiMode, setAiMode] = useState(true);
   const [aiPrompt, setAiPrompt] = useState('');
+  const [aiTargetCount, setAiTargetCount] = useState(60);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiPlan, setAiPlan] = useState(null);
 
@@ -213,10 +214,14 @@ function GenerateData() {
 
     try {
       // 1. Parse natural language prompt using Groq AI
+      const safePreferredCount = Math.max(10, Math.min(500, parseInt(aiTargetCount, 10) || 60));
       const parseRes = await authFetch(`${API_URL}/api/ai-parse-query`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: aiPrompt.trim() })
+        body: JSON.stringify({
+          prompt: aiPrompt.trim(),
+          preferredCount: safePreferredCount
+        })
       });
       const parseData = await parseRes.json();
       if (!parseRes.ok || !parseData.plan) {
@@ -310,21 +315,21 @@ function GenerateData() {
               </div>
             </div>
 
-            {/* Top AI / Manual Mode Toggle */}
+            {/* Top AI / Manual Mode Toggle (AI Search first, Manual second) */}
             <div className="ai-mode-toggle-group" role="tablist" aria-label="Search Mode">
-              <button
-                type="button"
-                className={`ai-mode-toggle-btn ${!aiMode ? 'active' : ''}`}
-                onClick={() => { setAiMode(false); setError(null); }}
-              >
-                Manual
-              </button>
               <button
                 type="button"
                 className={`ai-mode-toggle-btn ai-btn ${aiMode ? 'active' : ''}`}
                 onClick={() => { setAiMode(true); setError(null); }}
               >
                 <Sparkles size={14} /> AI Search
+              </button>
+              <button
+                type="button"
+                className={`ai-mode-toggle-btn ${!aiMode ? 'active' : ''}`}
+                onClick={() => { setAiMode(false); setError(null); }}
+              >
+                Manual
               </button>
             </div>
           </div>
@@ -339,10 +344,23 @@ function GenerateData() {
                     className="ai-search-input"
                     value={aiPrompt}
                     onChange={(e) => setAiPrompt(e.target.value)}
-                    placeholder="e.g. I want restro data of Andheri Mumbai, or 50 cafes in Palanpur Surat with WhatsApp..."
+                    placeholder="e.g. I want restro data of Andheri Mumbai, or cafes in Palanpur Surat..."
                     disabled={aiLoading}
                     autoFocus
                   />
+                  <div className="ai-count-inline-box" title="Total leads to extract (auto-batched in 60-lead waves)">
+                    <span className="ai-count-inline-label">Leads</span>
+                    <input
+                      type="number"
+                      min="10"
+                      max="500"
+                      step="10"
+                      className="ai-count-inline-input"
+                      value={aiTargetCount}
+                      onChange={(e) => setAiTargetCount(e.target.value)}
+                      disabled={aiLoading}
+                    />
+                  </div>
                   <button
                     type="submit"
                     className="ai-search-submit-btn"
@@ -360,6 +378,25 @@ function GenerateData() {
                       </>
                     )}
                   </button>
+                </div>
+
+                {/* Quick Target Count Pills + Auto-Batch Info */}
+                <div className="ai-count-presets-row">
+                  <span className="ai-examples-label">Target Leads:</span>
+                  {[20, 60, 120, 200, 300].map((cnt) => (
+                    <button
+                      key={cnt}
+                      type="button"
+                      className={`ai-count-chip ${Number(aiTargetCount) === cnt ? 'active' : ''}`}
+                      onClick={() => setAiTargetCount(cnt)}
+                      disabled={aiLoading}
+                    >
+                      {cnt}
+                    </button>
+                  ))}
+                  <span className="ai-batch-info-note">
+                    ⚡ Auto-batches in <strong>60-lead waves</strong> until target or max available · Charged <strong>only for actual leads extracted</strong>
+                  </span>
                 </div>
               </form>
 
@@ -403,6 +440,7 @@ function GenerateData() {
                     </span>
                     <span className="ai-plan-pill">
                       Leads: <strong>{aiPlan.targetCount}</strong>
+                      {aiPlan.targetCount > 60 ? ` (${Math.ceil(aiPlan.targetCount / 60)} × 60-lead waves)` : ''}
                     </span>
                   </div>
                   {aiPlan.reasoning && (

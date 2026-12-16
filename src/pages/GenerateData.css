@@ -868,6 +868,71 @@
   cursor: not-allowed;
 }
 
+.ai-count-inline-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  padding: 5px 10px;
+  flex-shrink: 0;
+}
+
+.ai-count-inline-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #475569;
+}
+
+.ai-count-inline-input {
+  width: 58px;
+  border: none;
+  background: transparent;
+  font-size: 14px;
+  font-weight: 800;
+  color: #10367d;
+  outline: none;
+  text-align: center;
+}
+
+.ai-count-presets-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.ai-count-chip {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  padding: 4px 11px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #334155;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.ai-count-chip:hover:not(:disabled) {
+  border-color: #2563eb;
+  color: #1d4ed8;
+}
+
+.ai-count-chip.active {
+  background: #2563eb;
+  color: #ffffff;
+  border-color: #2563eb;
+}
+
+.ai-batch-info-note {
+  font-size: 12px;
+  color: #475569;
+  margin-left: 4px;
+}
+
 .ai-billing-warning-banner {
   display: flex;
   align-items: flex-start;
