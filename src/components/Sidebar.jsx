@@ -55,10 +55,10 @@ function Sidebar() {
     let prevInProgress = -1;
     const checkActiveJobs = async () => {
       try {
-        const res = await authFetch(`${API_URL}/api/jobs`);
+        const res = await authFetch(`${API_URL}/api/jobs/active-count`);
         if (res.ok) {
-          const jobs = await res.json();
-          const inProgress = jobs.filter(j => j.status === 'IN_PROGRESS').length;
+          const data = await res.json();
+          const inProgress = Number(data.activeCount || 0);
           setActiveJobsCount(inProgress);
           if (prevInProgress !== -1 && inProgress < prevInProgress) {
             // A running job finished or completed! Refresh wallet balance immediately to reflect refunds
@@ -74,7 +74,7 @@ function Sidebar() {
     };
 
     checkActiveJobs();
-    const interval = setInterval(checkActiveJobs, 4000);
+    const interval = setInterval(checkActiveJobs, 6000);
     return () => clearInterval(interval);
   }, [authFetch, refreshWallet]);
 

@@ -1051,7 +1051,6 @@ Rules:
             model: modelId,
             temperature: 0.1,
             max_tokens: 500,
-            response_format: { type: 'json_object' },
             messages: [
               { role: 'system', content: systemPrompt },
               { role: 'user', content: prompt }
@@ -1077,9 +1076,10 @@ Rules:
     }
 
     const rawContent = groqRes.data?.choices?.[0]?.message?.content || '{}';
+    const jsonMatch = String(rawContent).match(/\{[\s\S]*\}/);
     let parsed;
     try {
-      parsed = JSON.parse(rawContent);
+      parsed = JSON.parse(jsonMatch ? jsonMatch[0] : rawContent);
     } catch (_) {
       return res.status(502).json({ error: 'AI returned an unreadable response. Please try rephrasing your prompt.' });
     }
@@ -2657,21 +2657,52 @@ app.get('/api/dashboard', requireAuth, async (req, res) => {
   }
 });
 
-// GET /api/jobs - History of jobs (Strictly Scoped to Authenticated User)
+// Lightweight endpoint for Sidebar live badge (avoids fetching all 400+ jobs every 4 seconds)
+app.get('/api/jobs/active-count', requireAuth, async (req, res) => {
+  try {
+    const countRes = await db.query(
+      `SELECT COUNT(*)::int AS active_count FROM jobs WHERE user_id = $1 AND status = 'IN_PROGRESS'`,
+      [req.user.id]
+    );
+    res.json({ activeCount: countRes.rows[0]?.active_count || 0 });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch active jobs count' });
+  }
+});
+
+// Throttle autoSettleHeldJobs to once every 30s per user to prevent DB lock contention on polls
+const lastAutoSettleByUser = new Map();
+
+// GET /api/jobs - History of jobs (Strictly Scoped to Authenticated User, Single-Pass Aggregated JOIN)
 app.get('/api/jobs', requireAuth, async (req, res) => {
   try {
     const userId = req.user.id;
-    // Auto-settle any lingering held jobs for this user first
-    await autoSettleHeldJobs(userId).catch(() => {});
+    const now = Date.now();
+    const lastSettle = lastAutoSettleByUser.get(userId) || 0;
+    if (now - lastSettle > 30000) {
+      lastAutoSettleByUser.set(userId, now);
+      await autoSettleHeldJobs(userId).catch(() => {});
+    }
 
+    const limitVal = req.query.limit && parseInt(req.query.limit, 10) > 0 ? parseInt(req.query.limit, 10) : null;
     const jobs = await db.query(`
-      SELECT j.*, 
-             COALESCE(j.requested_count, j.fetched_count) as target_count,
-             (SELECT count(*) FROM leads l WHERE l.job_id = j.id AND emails IS NOT NULL AND emails != '-' AND emails != 'None') as valid_emails_count,
-             (SELECT count(*) FROM leads l WHERE l.job_id = j.id AND ((whatsapp IS NOT NULL AND whatsapp != '' AND whatsapp != '-') OR (mobile IS NOT NULL AND mobile != '' AND mobile != '-') OR (phone IS NOT NULL AND phone != '' AND phone != '-' AND phone != 'None'))) as valid_phones_count 
-      FROM jobs j 
+      WITH lead_stats AS (
+        SELECT
+          l.job_id,
+          COUNT(*) FILTER (WHERE l.emails IS NOT NULL AND l.emails != '' AND l.emails != '-' AND l.emails != 'None')::int AS valid_emails_count,
+          COUNT(*) FILTER (WHERE (l.whatsapp IS NOT NULL AND l.whatsapp != '' AND l.whatsapp != '-') OR (l.mobile IS NOT NULL AND l.mobile != '' AND l.mobile != '-') OR (l.phone IS NOT NULL AND l.phone != '' AND l.phone != '-' AND l.phone != 'None'))::int AS valid_phones_count
+        FROM leads l
+        WHERE l.user_id = $1
+        GROUP BY l.job_id
+      )
+      SELECT j.*,
+             COALESCE(j.requested_count, j.fetched_count) AS target_count,
+             COALESCE(ls.valid_emails_count, 0) AS valid_emails_count,
+             COALESCE(ls.valid_phones_count, 0) AS valid_phones_count
+      FROM jobs j
+      LEFT JOIN lead_stats ls ON ls.job_id = j.id
       WHERE j.user_id = $1
-      ORDER BY j.created_at DESC ${req.query.limit && parseInt(req.query.limit, 10) > 0 ? `LIMIT ${parseInt(req.query.limit, 10)}` : ''}
+      ORDER BY j.created_at DESC ${limitVal ? `LIMIT ${limitVal}` : ''}
     `, [userId]);
     res.json(jobs.rows);
   } catch (error) {

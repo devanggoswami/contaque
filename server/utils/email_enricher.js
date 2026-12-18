@@ -275,12 +275,14 @@ const runEnrichEmail = async (website, leadId, name = '', location = '') => {
   }
 };
 
-// Concurrency queue: limits simultaneous website enrichment to 6 workers
+// Concurrency queue: limits simultaneous website enrichment to 3 workers (keeps RAM low on 1GB Lightsail)
 let activeEnrichers = 0;
 const enrichQueue = [];
+const MAX_ENRICH_CONCURRENCY = 3;
+const MAX_ENRICH_QUEUE = 250;
 
 const processEnrichQueue = () => {
-  if (activeEnrichers >= 6 || enrichQueue.length === 0) return;
+  if (activeEnrichers >= MAX_ENRICH_CONCURRENCY || enrichQueue.length === 0) return;
   const { website, leadId, name, location, resolve, reject } = enrichQueue.shift();
   activeEnrichers++;
   runEnrichEmail(website, leadId, name, location)
@@ -293,6 +295,9 @@ const processEnrichQueue = () => {
 };
 
 const enrichEmail = (website, leadId, name = '', location = '') => {
+  if (enrichQueue.length >= MAX_ENRICH_QUEUE) {
+    return Promise.resolve();
+  }
   return new Promise((resolve, reject) => {
     enrichQueue.push({ website, leadId, name, location, resolve, reject });
     processEnrichQueue();

@@ -318,7 +318,7 @@ function Database() {
   useEffect(() => {
     if (!autoPoll) return;
     const hasRunning = jobs.some(j => j.status === 'IN_PROGRESS');
-    const intervalTime = hasRunning ? 3000 : 8000;
+    const intervalTime = hasRunning ? 6000 : 15000;
     
     const interval = setInterval(() => {
       fetchJobs(false);
