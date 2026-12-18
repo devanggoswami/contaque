@@ -1041,16 +1041,16 @@ Rules:
       'qwen/qwen3.8-27b'
     ].filter(Boolean);
 
-    let groqRes = null;
+    let parsed = null;
     let lastGroqErr = null;
     for (const modelId of candidateModels) {
       try {
-        groqRes = await axios.post(
+        const groqRes = await axios.post(
           'https://api.groq.com/openai/v1/chat/completions',
           {
             model: modelId,
             temperature: 0.1,
-            max_tokens: 500,
+            max_tokens: 2048,
             messages: [
               { role: 'system', content: systemPrompt },
               { role: 'user', content: prompt }
@@ -1061,9 +1061,18 @@ Rules:
               'Authorization': `Bearer ${groqApiKey}`,
               'Content-Type': 'application/json'
             },
-            timeout: 15000
+            timeout: 18000
           }
         );
+
+        const rawContent = String(groqRes.data?.choices?.[0]?.message?.content || '').trim();
+        // Strip <think>...</think> blocks if present and extract JSON object
+        const cleaned = rawContent.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+        const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+        if (!jsonMatch) {
+          throw new Error(`No JSON object found in model output (len=${rawContent.length})`);
+        }
+        parsed = JSON.parse(jsonMatch[0]);
         break;
       } catch (mErr) {
         lastGroqErr = mErr;
@@ -1071,17 +1080,10 @@ Rules:
       }
     }
 
-    if (!groqRes) {
-      throw lastGroqErr || new Error('All configured Groq AI models failed.');
-    }
-
-    const rawContent = groqRes.data?.choices?.[0]?.message?.content || '{}';
-    const jsonMatch = String(rawContent).match(/\{[\s\S]*\}/);
-    let parsed;
-    try {
-      parsed = JSON.parse(jsonMatch ? jsonMatch[0] : rawContent);
-    } catch (_) {
-      return res.status(502).json({ error: 'AI returned an unreadable response. Please try rephrasing your prompt.' });
+    if (!parsed) {
+      return res.status(502).json({
+        error: lastGroqErr?.response?.data?.error?.message || 'AI could not parse your prompt. Please try again.'
+      });
     }
 
     if (parsed.error) {
