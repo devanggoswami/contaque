@@ -63,7 +63,6 @@ function GenerateData() {
 
   const AI_EXAMPLE_PROMPTS = [
     { engine: 'Google Data', prompt: 'Dental clinics in Manhattan New York' },
-    { engine: 'Multi-Area', prompt: 'Restaurants in Soho, Camden, Shoreditch London 300 leads' },
     { engine: 'WhatsApp Radar', prompt: 'Cafes in Downtown, Marina, JBR Dubai with WhatsApp numbers' },
     { engine: 'LinkedIn', prompt: 'LinkedIn software companies in Berlin Germany' },
     { engine: 'Instagram', prompt: 'Instagram beauty salons in Toronto Canada' },
