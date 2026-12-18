@@ -255,7 +255,7 @@ function Campaigns() {
     if (accounts.length > 0 && !newCampaign.sender_account_id) {
       const firstActive = accounts.find(a => a.status === 'ACTIVE') || accounts[0];
       if (firstActive) {
-        setNewCampaign(prev => ({ ...prev, sender_account_id: firstActive.id }));
+        setNewCampaign(prev => ({ ...prev, sender_account_id: String(firstActive.id) }));
       }
     }
   }, [accounts, newCampaign.sender_account_id]);
@@ -433,6 +433,9 @@ function Campaigns() {
           imap_port: preset.imap_port
         });
         setAccountStatusMsg({ type: 'success', text: `Connected ${data.email} successfully!` });
+        if (data && data.id) {
+          setNewCampaign(prev => ({ ...prev, sender_account_id: String(data.id) }));
+        }
         fetchData();
       }
     } catch (e) {
@@ -445,6 +448,9 @@ function Campaigns() {
     if(!confirm("Delete this email account?")) return;
     try {
       await authFetch(`${API_URL}/api/campaigns/accounts/${id}`, { method: 'DELETE' });
+      if (String(newCampaign.sender_account_id) === String(id)) {
+        setNewCampaign(prev => ({ ...prev, sender_account_id: '' }));
+      }
       fetchData();
     } catch (e) {}
   };
@@ -556,7 +562,7 @@ function Campaigns() {
           target_job_ids: [], 
           manual_emails: '', 
           image_link: '',
-          sender_account_id: accounts.length > 0 ? accounts[0].id : ''
+          sender_account_id: String(newCampaign.sender_account_id || (accounts.length > 0 ? accounts[0].id : ''))
         });
         setAttachmentFile(null);
         setActiveTab('DASHBOARD');
