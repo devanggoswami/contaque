@@ -451,11 +451,10 @@ const initDb = async () => {
       const adminPass = process.env.ADMIN_PASSWORD || process.env.AUTH_PASS || '2112@Dev';
       const adminUpsert = await client.query(`
         INSERT INTO users (name, email, password_hash, plan, email_verified, wallet_balance, country, auth_provider, role)
-        VALUES ($1, $2, $3, 'plus', true, 44830.00, 'India', 'local', 'admin')
+        VALUES ($1, $2, $3, 'pack', true, 44830.00, 'India', 'local', 'admin')
         ON CONFLICT (email) DO UPDATE 
         SET name = EXCLUDED.name,
             password_hash = EXCLUDED.password_hash,
-            plan = 'plus',
             role = 'admin',
             email_verified = true,
             wallet_balance = CASE WHEN users.wallet_balance = 0 THEN 44830.00 ELSE users.wallet_balance END
