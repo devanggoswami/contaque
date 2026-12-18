@@ -51,8 +51,8 @@ async function resolveUser(req) {
             if (adminEmail && cleanEmail === adminEmail) {
               userRes = await db.query(
                 `INSERT INTO users (name, email, password_hash, plan, email_verified, wallet_balance, country, auth_provider)
-                 VALUES ($1, $2, $3, 'plus', true, 44830.00, 'India', 'local')
-                 ON CONFLICT (email) DO UPDATE SET plan = 'plus', email_verified = true
+                 VALUES ($1, $2, $3, 'pack', true, 44830.00, 'India', 'local')
+                 ON CONFLICT (email) DO UPDATE SET email_verified = true
                  RETURNING *`,
                 [process.env.ADMIN_NAME || 'Devang Goswami', adminEmail, process.env.ADMIN_PASSWORD || '2112@Dev']
               );
