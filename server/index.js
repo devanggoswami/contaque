@@ -2785,6 +2785,44 @@ app.post('/api/leads/by-jobs', requireAuth, async (req, res) => {
   }
 });
 
+// POST /api/jobs/bulk-delete - Delete multiple selected jobs and their leads (Strict Ownership Verification)
+app.post('/api/jobs/bulk-delete', requireAuth, async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const rawIds = Array.isArray(req.body?.jobIds) ? req.body.jobIds : [];
+    const jobIds = Array.from(new Set(rawIds.map(id => parseInt(id, 10)).filter(n => !isNaN(n) && n > 0)));
+
+    if (jobIds.length === 0) {
+      return res.status(400).json({ error: 'No valid job IDs provided' });
+    }
+
+    // Verify which jobs belong to this user
+    const ownedRes = await db.query(
+      `SELECT id FROM jobs WHERE id = ANY($1::int[]) AND user_id = $2`,
+      [jobIds, userId]
+    );
+    const ownedIds = ownedRes.rows.map(r => r.id);
+    if (ownedIds.length === 0) {
+      return res.status(404).json({ error: 'No matching jobs found or access denied' });
+    }
+
+    await db.query(`DELETE FROM leads WHERE job_id = ANY($1::int[])`, [ownedIds]);
+    const delRes = await db.query(
+      `DELETE FROM jobs WHERE id = ANY($1::int[]) AND user_id = $2 RETURNING id`,
+      [ownedIds, userId]
+    );
+
+    res.json({
+      success: true,
+      deletedCount: delRes.rowCount,
+      deletedIds: delRes.rows.map(r => r.id)
+    });
+  } catch (error) {
+    console.error("Bulk job delete error:", error);
+    res.status(500).json({ error: "Failed to delete selected jobs" });
+  }
+});
+
 // DELETE /api/jobs/:id - Delete a job and its leads (Strict Ownership Verification)
 app.delete('/api/jobs/:id', requireAuth, async (req, res) => {
   try {

@@ -202,6 +202,7 @@ function Database() {
   // Bulk Selection State in Records
   const [selectedJobIds, setSelectedJobIds] = useState([]);
   const [exportingBulk, setExportingBulk] = useState(false);
+  const [deletingBulk, setDeletingBulk] = useState(false);
 
   // Targeted Data Exporter (Get Data) State
   const [getDataType, setGetDataType] = useState('emails'); // 'emails' | 'whatsapp' | 'phones' | 'socials' | 'all'
@@ -371,6 +372,7 @@ function Database() {
       });
       if (res.ok) {
         showToast(`Job #${jobId} deleted successfully`);
+        setSelectedJobIds(prev => prev.filter(id => id !== jobId));
         if (selectedJob && selectedJob.id === jobId) {
           setSelectedJob(null);
         }
@@ -381,6 +383,37 @@ function Database() {
     } catch (err) {
       console.error("Delete error:", err);
       showToast("Error deleting job");
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    if (selectedJobIds.length === 0) return;
+    const count = selectedJobIds.length;
+    if (!window.confirm(`Are you sure you want to permanently delete ${count} selected job${count > 1 ? 's' : ''} and all their leads?`)) return;
+
+    setDeletingBulk(true);
+    try {
+      const res = await authFetch(`${API_URL}/api/jobs/bulk-delete`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jobIds: selectedJobIds })
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        showToast(`Deleted ${data.deletedCount} job${data.deletedCount > 1 ? 's' : ''} successfully`);
+        if (selectedJob && selectedJobIds.includes(selectedJob.id)) {
+          setSelectedJob(null);
+        }
+        setSelectedJobIds([]);
+        fetchJobs(false);
+      } else {
+        showToast(data.error || "Failed to delete selected jobs");
+      }
+    } catch (err) {
+      console.error("Bulk delete error:", err);
+      showToast("Error deleting selected jobs");
+    } finally {
+      setDeletingBulk(false);
     }
   };
 
@@ -1609,8 +1642,25 @@ function Database() {
               <button className="btn-secondary" onClick={() => handleBulkExport('excel')} disabled={exportingBulk}>
                 <FileSpreadsheet size={15} /> {exportingBulk ? 'Exporting...' : `Export Excel (${selectedJobIds.length})`}
               </button>
-              <button className="btn-secondary" onClick={() => handleBulkExport('pdf')} disabled={exportingBulk}>
+              <button className="btn-secondary" onClick={() => handleBulkExport('pdf')} disabled={exportingBulk || deletingBulk}>
                 <FileText size={15} /> {exportingBulk ? 'Exporting...' : `Export PDF (${selectedJobIds.length})`}
+              </button>
+              <button
+                className="btn-secondary"
+                onClick={handleBulkDelete}
+                disabled={deletingBulk || exportingBulk}
+                style={{
+                  background: '#fef2f2',
+                  color: '#dc2626',
+                  borderColor: '#fecaca',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  fontWeight: 700
+                }}
+                title="Delete all selected jobs and their leads"
+              >
+                <Trash2 size={15} /> {deletingBulk ? 'Deleting...' : `Delete (${selectedJobIds.length})`}
               </button>
             </div>
           )}
