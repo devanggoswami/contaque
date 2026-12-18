@@ -62,10 +62,13 @@ function GenerateData() {
   const [aiPlan, setAiPlan] = useState(null);
 
   const AI_EXAMPLE_PROMPTS = [
-    'I want restro data of Andheri Mumbai',
-    'Cafes in Vesu, Adajan, Pal, Piplod, Athwa Surat 1000 leads',
-    '50 cafes in Palanpur Surat with WhatsApp',
-    'LinkedIn software companies in Bangalore'
+    { engine: 'Google Data', prompt: 'Dental clinics in Manhattan New York' },
+    { engine: 'Multi-Area', prompt: 'Restaurants in Soho, Camden, Shoreditch London 300 leads' },
+    { engine: 'WhatsApp Radar', prompt: 'Cafes in Downtown, Marina, JBR Dubai with WhatsApp numbers' },
+    { engine: 'LinkedIn', prompt: 'LinkedIn software companies in Berlin Germany' },
+    { engine: 'Instagram', prompt: 'Instagram beauty salons in Toronto Canada' },
+    { engine: 'Yellow Pages', prompt: 'Yellow Pages auto repair garages in Sydney Australia' },
+    { engine: 'Yandex', prompt: 'Restaurants and hotels in Moscow Russia on Yandex' }
   ];
 
   // Dynamic cost calculation
@@ -420,16 +423,17 @@ function GenerateData() {
               </div>
 
               <div className="ai-examples-row">
-                <span className="ai-examples-label">Try asking:</span>
+                <span className="ai-examples-label">Try asking (Worldwide · All Engines):</span>
                 {AI_EXAMPLE_PROMPTS.map((ex, idx) => (
                   <button
                     key={idx}
                     type="button"
                     className="ai-example-chip"
-                    onClick={() => setAiPrompt(ex)}
+                    onClick={() => setAiPrompt(ex.prompt)}
                     disabled={aiLoading}
                   >
-                    &ldquo;{ex}&rdquo;
+                    <span className="ai-example-engine-tag">{ex.engine}</span>
+                    <span>&ldquo;{ex.prompt}&rdquo;</span>
                   </button>
                 ))}
               </div>

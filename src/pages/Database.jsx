@@ -203,6 +203,7 @@ function Database() {
   const [selectedJobIds, setSelectedJobIds] = useState([]);
   const [exportingBulk, setExportingBulk] = useState(false);
   const [deletingBulk, setDeletingBulk] = useState(false);
+  const [stoppingJobId, setStoppingJobId] = useState(null);
 
   // Targeted Data Exporter (Get Data) State
   const [getDataType, setGetDataType] = useState('emails'); // 'emails' | 'whatsapp' | 'phones' | 'socials' | 'all'
@@ -360,6 +361,29 @@ function Database() {
       showToast("Failed to load leads from database");
     } finally {
       setLeadsLoading(false);
+    }
+  };
+
+  const stopJob = async (e, jobId) => {
+    if (e) e.stopPropagation();
+    if (!window.confirm(`Stop Job #${jobId} (and any remaining queued multi-area jobs)? Already extracted leads will be kept and unused balance refunded.`)) return;
+    setStoppingJobId(jobId);
+    try {
+      const res = await authFetch(`${API_URL}/api/jobs/${jobId}/stop`, {
+        method: 'POST'
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        showToast(data.message || `Stopping Job #${jobId}...`);
+        fetchJobs(false);
+        if (refreshWallet) refreshWallet();
+      } else {
+        showToast(data.error || "Failed to stop job");
+      }
+    } catch (err) {
+      showToast("Error stopping job");
+    } finally {
+      setStoppingJobId(null);
     }
   };
 
@@ -1877,6 +1901,31 @@ function Database() {
                                   <Eye size={15} />
                                   <span>View ({job.fetched_count})</span>
                                 </button>
+                                {isRunning && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => stopJob(e, job.id)}
+                                    disabled={stoppingJobId === job.id}
+                                    style={{
+                                      background: '#fef2f2',
+                                      color: '#dc2626',
+                                      border: '1px solid #fecaca',
+                                      borderRadius: '7px',
+                                      padding: '6px 10px',
+                                      fontSize: '12px',
+                                      fontWeight: 700,
+                                      cursor: 'pointer',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                      whiteSpace: 'nowrap'
+                                    }}
+                                    title="Stop this scraping job & cancel remaining multi-area queue"
+                                  >
+                                    <XCircle size={14} />
+                                    <span>{stoppingJobId === job.id ? 'Stopping...' : 'Stop'}</span>
+                                  </button>
+                                )}
                                 <button 
                                   className="delete-job-btn" 
                                   onClick={(e) => deleteJob(e, job.id)}
@@ -1962,6 +2011,29 @@ function Database() {
                             <Eye size={14} />
                             <span>Inspect Leads ({job.fetched_count})</span>
                           </button>
+                          {isRunning && (
+                            <button
+                              type="button"
+                              onClick={(e) => stopJob(e, job.id)}
+                              disabled={stoppingJobId === job.id}
+                              style={{
+                                background: '#fef2f2',
+                                color: '#dc2626',
+                                border: '1px solid #fecaca',
+                                borderRadius: '7px',
+                                padding: '6px 10px',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px'
+                              }}
+                            >
+                              <XCircle size={14} />
+                              <span>{stoppingJobId === job.id ? '...' : 'Stop'}</span>
+                            </button>
+                          )}
                           <button 
                             className="mobile-delete-job-btn" 
                             onClick={(e) => deleteJob(e, job.id)}

@@ -1150,6 +1150,11 @@ Rules:
   }
 });
 
+// Cancellation tracking for mid-run Stop Job & Stop Multi-Area Pipeline
+const cancelledJobs = new Set();
+const activeRunningJobs = new Set();
+const cancelledMultiPipelines = new Set();
+
 // POST /api/ai-generate-multi - Sequential Multi-Area AI Pipeline (Isolated from /api/generate)
 // Runs 1 area at a time: reserves only that area's batch, settles & refunds unused leads immediately,
 // carries forward unfulfilled count to remaining areas, and stops cleanly if wallet runs low.
@@ -1173,6 +1178,7 @@ app.post('/api/ai-generate-multi', requireAuth, async (req, res) => {
     const firstAreaTarget = Math.max(10, Math.ceil(totalTarget / cleanLocations.length));
     const authHeader = req.headers.authorization || '';
     const internalBaseUrl = `http://127.0.0.1:${PORT}`;
+    cancelledMultiPipelines.delete(req.user.id);
 
     // 1. Immediately dispatch Area #1 synchronously so any 402 (insufficient balance) is returned right away
     let firstJobRes;
@@ -1243,6 +1249,11 @@ app.post('/api/ai-generate-multi', requireAuth, async (req, res) => {
         console.log(`[AI Multi-Area] Area 1 (${cleanLocations[0]}) finished: ${firstOutcome.fetchedCount} leads (${firstOutcome.status}). Remaining target: ${remainingTotal}`);
 
         for (let i = 1; i < cleanLocations.length; i++) {
+          if (cancelledMultiPipelines.has(req.user.id)) {
+            console.log(`[AI Multi-Area] Pipeline stopped by user ${req.user.id}. Skipping remaining ${cleanLocations.length - i} area(s).`);
+            cancelledMultiPipelines.delete(req.user.id);
+            break;
+          }
           if (remainingTotal <= 0) {
             console.log(`[AI Multi-Area] Target ${totalTarget} reached! Skipping remaining areas.`);
             break;
@@ -1397,6 +1408,7 @@ app.post('/api/generate', requireAuth, async (req, res) => {
     // 2. Fetch data in the background
     (async () => {
       let totalFetched = 0;
+      activeRunningJobs.add(jobId);
 
       // Resolve Area + City locations (e.g. "palanpur surat" -> "Palanpur, Surat" + viewport locationBias + city guard)
       // Leaves single cities/countries (e.g. "Dubai", "New York", "India") 100% untouched
@@ -1545,12 +1557,12 @@ app.post('/api/generate', requireAuth, async (req, res) => {
           let consecutiveEmptyVariants = 0;
 
           for (const currentQuery of queryVariants) {
-            if (totalFetched >= requestedCount) break;
+            if (totalFetched >= requestedCount || cancelledJobs.has(jobId)) break;
             const fetchedBeforeVariant = totalFetched;
             let nextPageToken = null;
             let pageIteration = 0;
 
-            while (totalFetched < requestedCount && pageIteration < 3) {
+            while (totalFetched < requestedCount && pageIteration < 3 && !cancelledJobs.has(jobId)) {
               pageIteration++;
               const requestBody = {
                 textQuery: currentQuery,
@@ -1701,7 +1713,7 @@ app.post('/api/generate', requireAuth, async (req, res) => {
           let pageIteration = 0;
           const maxPages = requestedCount <= 10 ? 4 : 6;
 
-          while (totalFetched < requestedCount && pageIteration < maxPages) {
+          while (totalFetched < requestedCount && pageIteration < maxPages && !cancelledJobs.has(jobId)) {
             pageIteration++;
             let places = [];
 
@@ -1883,13 +1895,13 @@ app.post('/api/generate', requireAuth, async (req, res) => {
               ];
 
           for (const currentQuery of queryVariants) {
-            if (totalFetched >= requestedCount) break;
+            if (totalFetched >= requestedCount || cancelledJobs.has(jobId)) break;
 
             let nextPageToken = null;
             let pageIteration = 0;
             const maxPages = 4;
 
-            while (totalFetched < requestedCount && pageIteration < maxPages) {
+            while (totalFetched < requestedCount && pageIteration < maxPages && !cancelledJobs.has(jobId)) {
               pageIteration++;
               let places = [];
 
@@ -2521,6 +2533,9 @@ app.post('/api/generate', requireAuth, async (req, res) => {
           console.error(`Error settling failed job ${jobId}:`, settleErr.message);
           await db.query(`UPDATE jobs SET status = 'FAILED' WHERE id = $1`, [jobId]).catch(() => {});
         }
+      } finally {
+        activeRunningJobs.delete(jobId);
+        cancelledJobs.delete(jobId);
       }
     })();
 
@@ -2784,6 +2799,59 @@ app.post('/api/leads/by-jobs', requireAuth, async (req, res) => {
   } catch (error) {
     console.error("Leads by jobs error:", error);
     res.status(500).json({ error: "Failed to fetch leads for jobs" });
+  }
+});
+
+// POST /api/jobs/:id/stop - Stop a running job (and any active multi-area pipeline) & refund unused leads
+app.post('/api/jobs/:id/stop', requireAuth, async (req, res) => {
+  try {
+    const jobId = parseInt(req.params.id, 10);
+    const userId = req.user.id;
+    if (isNaN(jobId)) return res.status(400).json({ error: 'Invalid job ID' });
+
+    const jobRes = await db.query(
+      `SELECT id, user_id, status, requested_count, fetched_count, rate_per_lead, currency, billing_status
+       FROM jobs WHERE id = $1 AND user_id = $2`,
+      [jobId, userId]
+    );
+    if (jobRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Job not found or access denied' });
+    }
+
+    const job = jobRes.rows[0];
+    // Signal both the individual job loop and any queued multi-area pipeline for this user to stop
+    cancelledJobs.add(jobId);
+    cancelledMultiPipelines.add(userId);
+
+    // If job is already finished, return immediately
+    if (job.status !== 'IN_PROGRESS') {
+      return res.json({ success: true, message: 'Pipeline stopped.', status: job.status });
+    }
+
+    // If job is orphaned (not actively running in memory), settle & refund immediately
+    if (!activeRunningJobs.has(jobId)) {
+      const countRes = await db.query(`SELECT COUNT(*)::int AS cnt FROM leads WHERE job_id = $1`, [jobId]);
+      const finalCount = countRes.rows[0]?.cnt || 0;
+      const isUSD = String(job.currency || 'INR').toUpperCase() === 'USD';
+      const settleFn = isUSD ? settleJobUSD : settleJob;
+      await settleFn(userId, jobId, job.requested_count || finalCount, finalCount, parseFloat(job.rate_per_lead) || 1, {
+        status: finalCount > 0 ? 'COMPLETED' : 'FAILED',
+        stoppedByUser: true
+      });
+      return res.json({
+        success: true,
+        message: `Job #${jobId} stopped and settled (${finalCount} leads kept, unused balance refunded).`,
+        finalCount
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: `Stopping Job #${jobId} and any remaining multi-area queue... Already extracted leads will be kept and unused balance refunded.`
+    });
+  } catch (error) {
+    console.error("Stop job error:", error);
+    res.status(500).json({ error: "Failed to stop job" });
   }
 });
 
